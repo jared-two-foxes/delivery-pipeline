@@ -47,7 +47,20 @@ Defaults are 180 seconds and 20 turns; `wallClockBudgetSecs` (1-600) and
 `maxTurns` (1-100) override them. Optional `maxCostUsd` (finite, nonnegative),
 `maxToolCalls` (1-10000), `maxRepeatedActions` (1-100) and
 `maxCompletionAttempts` (1-100) are forwarded only when supplied. Omitted
-optional limits retain the review engine defaults; there is no automatic retry.
+optional limits retain the review engine defaults.
+
+## Model escalation
+
+By default a run is attempted once. Supply `escalationModels` (up to 5, weakest
+first) or set `REVIEW_ESCALATION_MODELS` (comma-separated) to retry with a
+stronger model when the run fails to complete: `INDETERMINATE` (e.g. budget
+exhausted), or `ERROR` with reason `REVIEW_FAILED` (malformed or invalid result),
+`TIMEOUT` or `OUTPUT_LIMIT`. Each attempt gets the full budgets. A completed
+`APPROVED`/`CHANGES_REQUESTED` verdict is never re-run, and cancellation, a
+missing binary, repository changes and cleanup failures are never escalated.
+The final result carries `attempts` (`model`, `status`, `reason` per run) and
+`model` is the one that produced it; if every model fails, the last result
+(still never an approval) is returned.
 
 ## Safety and results
 

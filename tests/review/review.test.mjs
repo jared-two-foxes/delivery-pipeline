@@ -27,8 +27,13 @@ const argv = process.argv.slice(2);
 const requestPath = argv[argv.indexOf('--request') + 1];
 const req = JSON.parse(fs.readFileSync(requestPath, 'utf8'));
 const requirements = fs.readFileSync(req.requirements, 'utf8');
+const model = argv[argv.indexOf('--model') + 1];
+const log = ${JSON.stringify(capture + '.log')};
+fs.appendFileSync(log, model + '\\n');
 fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ req, argv, requestPath, requirements }));
-const variant = ${JSON.stringify(variant)};
+let variant = ${JSON.stringify(variant)};
+if (variant === 'ESCALATE') variant = model.startsWith('strong/') ? 'APPROVED' : 'INCOMPLETE';
+if (variant === 'ESCALATE_MALFORMED') variant = model.startsWith('strong/') ? 'CHANGES_REQUESTED' : 'MALFORMED';
 const git = (...args) => cp.execFileSync('git', ['-C', req.repository_path, ...args]);
 if (variant === 'MUTATE') fs.writeFileSync(path.join(req.repository_path, 'code.txt'), 'mutated');
 if (variant === 'UNTRACKED') fs.writeFileSync(path.join(req.repository_path, 'new.txt'), 'new');
@@ -162,7 +167,7 @@ test('model precedence is explicit, environment, then GPT-6.1 Sol', async t => {
 test('native tool exposes review-only parameters, propagates context and distinguishes failed reviews', async () => {
   const Type = {
     String: options => ({ type: 'string', ...options }), Integer: options => ({ type: 'integer', ...options }),
-    Number: options => ({ type: 'number', ...options }), Optional: schema => ({ ...schema, optional: true }),
+    Number: options => ({ type: 'number', ...options }), Array: (items, options) => ({ type: 'array', items, ...options }), Optional: schema => ({ ...schema, optional: true }),
     Object: (properties, options) => ({ properties, ...options }),
   };
   const controller = new AbortController();
@@ -189,4 +194,47 @@ test('Pi and shared policies allow standalone review without weakening implement
   assert.match(system, /review_changes/); assert.match(system, /Only native `execute_and_review`/);
   assert.match(system, /Do not run builds, tests, review-cli, executor, Conductor/);
   assert.match(skill, /Use the native `review_changes` tool/);
+});
+
+const models = f => readFile(f.capture + '.log', 'utf8').then(t => t.trim().split('\n'));
+
+test('incomplete run escalates to the next model and reports every attempt', async t => {
+  const f = await fixture(t, 'ESCALATE');
+  const result = await reviewChanges({ ...f.args, model: 'weak/a', escalationModels: ['mid/b', 'strong/c'] }, {}, f.options);
+  assert.equal(result.status, 'APPROVED'); assert.equal(result.model, 'strong/c');
+  assert.deepEqual(await models(f), ['weak/a', 'mid/b', 'strong/c']);
+  assert.deepEqual(result.attempts.map(a => [a.model, a.status]),
+    [['weak/a', 'ERROR'], ['mid/b', 'ERROR'], ['strong/c', 'APPROVED']]);
+});
+
+test('malformed output escalates; completed verdicts and unconfigured runs do not', async t => {
+  const f = await fixture(t, 'ESCALATE_MALFORMED');
+  const result = await reviewChanges({ ...f.args, model: 'weak/a', escalationModels: ['strong/c'] }, {}, f.options);
+  assert.equal(result.status, 'CHANGES_REQUESTED');
+  const g = await fixture(t, 'CHANGES_REQUESTED');
+  await reviewChanges({ ...g.args, model: 'weak/a', escalationModels: ['strong/c'] }, {}, g.options);
+  assert.deepEqual(await models(g), ['weak/a']);
+  const h = await fixture(t, 'INDETERMINATE');
+  const plain = await reviewChanges({ ...h.args, model: 'weak/a' }, {}, h.options);
+  assert.equal(plain.status, 'INDETERMINATE'); assert.equal(plain.attempts, undefined);
+  assert.deepEqual(await models(h), ['weak/a']);
+});
+
+test('exhausted chain returns the last non-approving result; integrity failures never escalate', async t => {
+  const f = await fixture(t, 'INDETERMINATE');
+  const result = await reviewChanges({ ...f.args, model: 'weak/a', escalationModels: ['mid/b'] }, {}, f.options);
+  assert.equal(result.status, 'INDETERMINATE'); assert.equal(result.attempts.length, 2);
+  const g = await fixture(t, 'MUTATE');
+  const mutated = await reviewChanges({ ...g.args, model: 'weak/a', escalationModels: ['strong/c'] }, {}, g.options);
+  assert.equal(mutated.reason, 'REPOSITORY_CHANGED'); assert.deepEqual(await models(g), ['weak/a']);
+});
+
+test('REVIEW_ESCALATION_MODELS configures the chain and invalid chains stop early', async t => {
+  const f = await fixture(t, 'ESCALATE');
+  process.env.REVIEW_ESCALATION_MODELS = ' mid/b , strong/c ';
+  t.after(() => { delete process.env.REVIEW_ESCALATION_MODELS; });
+  const result = await reviewChanges({ ...f.args, model: 'weak/a' }, {}, f.options);
+  assert.equal(result.model, 'strong/c');
+  const bad = await reviewChanges({ ...f.args, escalationModels: ['a', 'b', 'c', 'd', 'e', 'f'] }, {}, f.options);
+  assert.equal(bad.status, 'ERROR'); assert.equal(bad.reason, 'REVIEW_FAILED');
 });

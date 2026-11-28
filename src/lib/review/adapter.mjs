@@ -117,7 +117,42 @@ export function reviewSettings(args = {}) {
   return { budget, turns, limits, model };
 }
 
+// Reasons for which a stronger model might plausibly finish what the weaker one could not.
+// Environmental or integrity failures (cancellation, missing binary, repository mutation,
+// cleanup) are never escalated: another model cannot fix them and a retry could mask them.
+const ESCALATABLE_ERRORS = new Set(['REVIEW_FAILED', 'TIMEOUT', 'OUTPUT_LIMIT']);
+export function isIncompleteRun(result) {
+  return result.status === 'INDETERMINATE' ||
+    (result.status === 'ERROR' && ESCALATABLE_ERRORS.has(result.reason));
+}
+
+export function escalationChain(args = {}, env = process.env) {
+  const raw = args.escalationModels ?? env.REVIEW_ESCALATION_MODELS ?? [];
+  const list = Array.isArray(raw) ? raw : String(raw).split(',');
+  if (list.length > 5) throw new Error('escalationModels allows at most 5 models');
+  return list.map(m => typeof m === 'string' ? m.trim() : m).filter(m => m !== '')
+    .map(m => text(m, 'Escalation model', 512));
+}
+
+// Runs the review, retrying with each escalation model in turn while the run is incomplete.
+// A completed verdict (APPROVED or CHANGES_REQUESTED) always ends the chain.
 export async function reviewChanges(args, context = {}, options = {}) {
+  let chain;
+  try { chain = escalationChain(args); }
+  catch (error) { return failure('REVIEW_FAILED', error.message); }
+  if (!chain.length) return reviewOnce(args, context, options);
+  const attempts = [];
+  let result;
+  for (const [index, model] of [undefined, ...chain].entries()) {
+    result = await reviewOnce(index === 0 ? args : { ...args, model }, context, options);
+    attempts.push({ model: result.model ?? model ?? args.model ?? null, status: result.status,
+      reason: result.reason });
+    if (!isIncompleteRun(result) || context.abort?.aborted) break;
+  }
+  return { ...result, attempts };
+}
+
+async function reviewOnce(args, context, options) {
   let temp, outcome;
   try {
     text(args?.requirements, 'Review scope');
