@@ -69,3 +69,13 @@ starts over on the new model.
   it short, and set `reviewMaxCostUsd` if cost matters.
 - When the chain is exhausted the last model is reused; the attempt is not escalated further.
 - `REVIEW_ESCALATION_MODELS` applies only to `review_changes`, not to this tool.
+
+## Starting on a stronger model for large changes
+
+A cheap model that takes many turns on a large change can cost more than a stronger one. With
+`REVIEW_MODEL_ROUTES` set (see `src/tools/review/README.md`), an attempt that has no `reviewModel`
+starts on the model of the largest matching route, judged from the diff against `baseRef` and the size
+of the approved requirements (the design is included, so large designs route up even on a first
+attempt). The choice is retained as `reviewModel`, so continuations inherit it and escalation continues
+from there. An explicit `reviewModel` always wins. Each attempt that reaches the review also appends a
+line to the review telemetry file; summarize it with `node scripts/review-telemetry-summary.mjs`.

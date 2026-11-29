@@ -1,6 +1,8 @@
 import { checkEnvironment } from "../../lib/verification/stage-reuse.mjs";
 import { prepareDelivery, deliveryEvent } from "./delivery-context.mjs";
+import { DEFAULT_TASK_REVIEW_MODEL } from "../../lib/review/client.mjs";
 import { continuationReviewModel } from "../../lib/review/escalation.mjs";
+import { parseRoutes, routeModel, changeSize } from "../../lib/review/routing.mjs";
 import { stallDecision, infrastructureDecision, reviewEnvironment } from "./retry-policy.mjs";
 import { requireFeatureAuthorization } from "../scaffold/feature-authorization.mjs";
 import { issueFeature, scaffoldFeatures } from "../scaffold/adapter.mjs";
@@ -440,6 +442,14 @@ export async function executeAndReview(args, context = {}, options = {}) {
           message:
             "Persisted review context exceeds its invocation allowance. Retain all obligations and increase reviewContextMaxBytes; no source operations were applied.",
         });
+      // With no explicit or inherited review model, a configured size route may start the review higher.
+      // The choice is retained in the args, so the attempt reconstructs and authenticates as usual.
+      if (args.reviewModel === undefined) {
+        const routed = routeModel(parseRoutes(process.env.REVIEW_MODEL_ROUTES),
+          await changeSize(repository, args.baseRef, ":working", args.requirements));
+        if (routed) args = { ...args, reviewModel: routed };
+      }
+      options.onReviewModel?.(args.reviewModel ?? DEFAULT_TASK_REVIEW_MODEL);
       checks = verificationChecks(args);
       args = {
         ...args,

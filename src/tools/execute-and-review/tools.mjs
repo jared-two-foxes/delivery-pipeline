@@ -12,8 +12,21 @@ import { abandonInflightAttempt } from "./abandon-attempt.mjs";
 import { reconcileExternalChanges } from "./reconcile-attempt.mjs";
 import { scaffoldCliUsage, scaffoldCliUsageSince } from "../scaffold/adapter.mjs";
 import { combineScaffoldUsage } from "../../lib/verification/timings.mjs";
+import { numericUsage, recordReview } from "../../lib/review/telemetry.mjs";
 import { approveDeliveryAmendment } from "./context-amendment.mjs";
 import { defineTool, toolResult, withFailureReporting } from "../../lib/host/tool.mjs";
+
+// One telemetry line per attempt that reached the review stage. Failures to record never surface.
+async function recordExecuteAndReviewTelemetry(params, model, result, callMs) {
+  const review = (result?.conductor ?? result?.actualResult?.conductor)?.review;
+  if (!review) return;
+  await recordReview({
+    tool: "execute_and_review", model: model ?? params.reviewModel ?? null, status: review.status, reason: review.reason,
+    durationMs: callMs, resumed: params.reviewResume === true,
+    limits: { wallClockBudgetSecs: params.reviewWallClockBudgetSecs, maxTurns: params.reviewMaxTurns },
+    usage: numericUsage(review.usage),
+  });
+}
 
 export function createExecuteAndReviewTools(Type) {
   return [
@@ -385,14 +398,16 @@ export function createExecuteAndReviewTools(Type) {
       async execute(params, host) {
         const scaffoldBefore = scaffoldCliUsage();
         const startedAt = Date.now();
+        let effectiveModel;
         const result = await executeAndCheckpoint(
           params,
           {
             directory: host.cwd,
             abort: host.signal,
           },
-          { issueWorkflowOnly: true },
+          { issueWorkflowOnly: true, onReviewModel: (m) => { effectiveModel = m; } },
         );
+        await recordExecuteAndReviewTelemetry(params, effectiveModel, result, Date.now() - startedAt);
         return toolResult(
           {
             ...result,
