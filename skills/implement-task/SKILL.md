@@ -104,7 +104,8 @@ and equivalent coverage. This permits command changes,
 not removing/renaming/reordering checks or changing success conditions. Keep the
 original criteria and constraints retained. The repair reason and plan reach independent
 Review and are retained in the authenticated attempt chain. Never change a command
-to hide a failing test. A changed verification contract requires explicit Design
+to hide a failing test; scoping away from a failure proven pre-existing at the baseline is the one
+exception (see "Pre-existing failures"). A changed verification contract requires explicit Design
 recovery. Prefer direct executable/argv commands; when shell syntax is essential,
 inspect the host first and use its available shell (`cmd /c` or PowerShell on native
 Windows, `sh -c` only where installed). Preserve environment assignment/quoting semantics.
@@ -222,6 +223,11 @@ rewrites files blocks the run (`CHECK_MODIFIED_SOURCE`). Use the non-modifying f
 `cargo fmt`, and not a chain such as `cargo fmt && cargo fmt --check`, whose first half still rewrites files;
 `prettier --check`, not `--write`; no `--fix`, `--write` or auto-format flags. Formatting is applied
 through executor operations (or by the user), then verified with the `--check` form.
+Scope lint, formatter and type checks to the files this issue creates or changes
+(`prettier --check <files>`, `eslint <files>`, `ruff check <files>`, `cargo fmt --check -- <files>`)
+rather than the whole project, so a problem in a file the change set never touched cannot block the
+checkpoint. Use the project-wide form only when the tool cannot take paths or the issue's design says
+the whole project is the contract. See "Pre-existing failures" below.
 If a tool's exit code does not establish success, set that named check's optional
 `successCondition` to an explicit executable/argv array that examines the full
 output path or other state. Its exit 0 advances Conductor. Do not add generic
@@ -253,9 +259,36 @@ Avoid duplicating that expensive suite across each issue or parent. If a final c
 fails and creates corrective issues, use targeted checks for those issues, then rerun
 the full final gate.
 
+### Pre-existing failures
+
+A failing check blocks the checkpoint only when this implementation loop could have caused it.
+Before correcting a failed check, classify it:
+
+1. List the change set (`git diff --name-only <baseRef>` plus untracked files) and read the
+   failure output. A failure that names a changed file, or is a test whose subject you changed
+   (even from an untouched test file), is **introduced**: fix it as usual.
+2. If every failure names only files outside the change set, prove it was already there: run
+   the same read-only command against `baseRef` in a detached `git worktree` outside the
+   repository (never stash, reset or edit the working tree). The same failure at the baseline
+   makes it **pre-existing**. A different or smaller failure at the baseline is not proof.
+3. For a pre-existing failure, do not fix unrelated files (that expands the change set and
+   Review will flag it). Supply a `repair_check` update that scopes the command to the changed
+   files, keeping the check's name, order and success condition, and put the proof in `reason`:
+   the failing files, the baseline commit and that the same output reproduced there. Review
+   receives this reason. Keep original coverage for the changed files; do not drop a test the
+   change set could affect.
+4. If the tool cannot be scoped to files (a project-wide test run, say) and the failure is
+   pre-existing and test-only, narrow it with the runner's own exclusion (`--skip`, `--deselect`,
+   `-k "not ..."`), naming exactly the baseline-failing tests in the reason.
+5. When baseline proof is unavailable or ambiguous, treat the failure as introduced.
+
+Record every pre-existing failure you scoped around in the issue's design verification record so
+`feature-delivery` can report it. This never permits weakening a check to hide a failure the
+change introduced.
+
 The selected ordered plan stays fixed within a correction epoch. For an invocation
-error, use a structured `repair_check` update with equivalent commands, preserving names,
-order, success conditions and coverage. Never silently weaken a plan; changed
+error, or to scope a check away from a proven pre-existing failure (see above), use a structured
+`repair_check` update, preserving names, order, success conditions and coverage of the changed files. Never silently weaken a plan; changed
 verification contracts require Design recovery retaining criteria, history and count.
 
 ### Task attempt and correction loop

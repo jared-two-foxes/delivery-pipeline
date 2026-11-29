@@ -22,6 +22,15 @@ context update with a concrete explanation and a changed correction, check
 repair, or revised design. The extension allows one such probe per signature.
 Use the returned evidence to report a blocker if the diagnosis remains unresolved.
 
+## Pre-existing failures
+
+A failed check that only names files outside the change set, and reproduces identically at
+`baseRef`, is not a correction target. Do not edit unrelated files to clear it and do not count
+it as a substantive failure to retry. Prove it at the baseline, then continue with a `repair_check`
+that scopes the command to the changed files and records the proof in its reason (see the
+`implement-task` skill, "Pre-existing failures"). A failure that names a changed file, or does
+not reproduce at the baseline, is introduced and follows the normal retry rules.
+
 ## Infrastructure and resource pauses
 
 - On `INFRASTRUCTURE_PAUSED`, preserve source and evidence and repair the service
