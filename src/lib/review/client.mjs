@@ -34,6 +34,16 @@ export function reviewStep(requestPath, request, requirements, settings, {
 // cheaper model than the whole-feature gate (see REVIEW_MODEL / feature.mjs).
 export const DEFAULT_TASK_REVIEW_MODEL = "opencode/gpt-6-luna";
 
+export const MAX_ESCALATION_MODELS = 5;
+export function validateEscalationModels(value) {
+  if (value == null) return;
+  requireValue(
+    Array.isArray(value) && value.length <= MAX_ESCALATION_MODELS &&
+      value.every(m => typeof m === "string" && m.trim() && !m.includes("\0") && m.length <= 512),
+    "reviewEscalationModels must be at most " + MAX_ESCALATION_MODELS + " nonempty model names",
+  );
+}
+
 export function deliveryReviewSettings(args) {
   const model = args.reviewModel ?? DEFAULT_TASK_REVIEW_MODEL;
   requireValue(
@@ -43,6 +53,7 @@ export function deliveryReviewSettings(args) {
       model.length <= 512,
     "Invalid review model",
   );
+  validateEscalationModels(args.reviewEscalationModels);
   for (const field of [
     "reviewWallClockBudgetSecs",
     "reviewMaxTurns",

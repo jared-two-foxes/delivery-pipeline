@@ -1,5 +1,6 @@
 import { checkEnvironment } from "../../lib/verification/stage-reuse.mjs";
 import { prepareDelivery, deliveryEvent } from "./delivery-context.mjs";
+import { continuationReviewModel } from "../../lib/review/escalation.mjs";
 import { stallDecision, infrastructureDecision, reviewEnvironment } from "./retry-policy.mjs";
 import { requireFeatureAuthorization } from "../scaffold/feature-authorization.mjs";
 import { issueFeature, scaffoldFeatures } from "../scaffold/adapter.mjs";
@@ -319,9 +320,15 @@ export async function hydrateContinuation(args, context) {
   if (args.requirements !== undefined && args.requirements !== previous.args.requirements)
     throw new Error("Use contextUpdates.add_obligation to extend retained requirements");
 
+  // A review that stopped without a verdict steps to the next model in the escalation chain.
+  const { model: reviewModel } = continuationReviewModel({
+    args, previousArgs: previous.args, previousResult: previous.result,
+  });
+
   return {
     ...previous.args,
     ...args,
+    ...(reviewModel === undefined ? {} : { reviewModel }),
     task: previous.task,
     baseRef: previous.args.baseRef,
     input: args.input,
@@ -454,6 +461,7 @@ export async function executeAndReview(args, context = {}, options = {}) {
       const changedBudget =
         (priorBudget &&
           [
+            "reviewModel",
             "reviewWallClockBudgetSecs",
             "reviewMaxCostUsd",
             "reviewMaxTurns",

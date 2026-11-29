@@ -310,6 +310,16 @@ export function createExecuteAndReviewTools(Type) {
             description: "Independent review model; default opencode/gpt-6-luna",
           }),
         ),
+        reviewEscalationModels: Type.Optional(
+          Type.Array(Type.String(), {
+            maxItems: 5,
+            description:
+              "Stronger review models, weakest first. When a continuation follows a review that stopped without a verdict " +
+              "(LIMIT_EXCEEDED, BUDGET_EXHAUSTED, SESSION_STALLED, MODEL_FAILURE), the next model in this list replaces reviewModel and the " +
+              "review starts over. Authentication, network, provider and cancellation stops never escalate. Not applied when the " +
+              "continuation sets reviewModel or reviewResume. Retained and inherited by continuations. Changing the model counts as a revised budget.",
+          }),
+        ),
         workflowTimeoutMs: Type.Optional(
           Type.Integer({
             minimum: 1,
