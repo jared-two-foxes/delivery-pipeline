@@ -3,13 +3,24 @@
 // start higher. Configured with REVIEW_MODEL_ROUTES, a JSON array ordered weakest to strongest:
 //   [{"model":"opencode/gpt-6.1-sol","minLines":400,"minFiles":8},
 //    {"model":"opencode/gpt-6.2-astra","minLines":1500,"minRequirementsBytes":60000}]
-// The last route with any threshold met wins; none met leaves the normal default. Unset means no routing.
+// The last route with any threshold met wins; none met leaves the normal default. When the variable is
+// unset the built-in DEFAULT_ROUTES apply; set it to [] to turn routing off.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const THRESHOLDS = ["minFiles", "minLines", "minRequirementsBytes"];
 const invalid = message => Object.assign(new Error("REVIEW_MODEL_ROUTES " + message), { reason: "INVALID_CONFIGURATION" });
+
+// Starting points chosen from the opencode catalogue (non-Anthropic, tool-capable, probed): small changes keep
+// the caller's model; large or heavily specified ones start on a stronger tier. Tune from review telemetry.
+export const DEFAULT_ROUTES = [
+  { model: "opencode/gpt-6.2-sol", minLines: 400, minFiles: 8 },
+  { model: "opencode/gpt-6.2-astra", minLines: 1500, minRequirementsBytes: 60000 },
+];
+
+export const resolveRoutes = (env = process.env) =>
+  env.REVIEW_MODEL_ROUTES === undefined ? DEFAULT_ROUTES : parseRoutes(env.REVIEW_MODEL_ROUTES);
 
 export function parseRoutes(raw) {
   if (raw == null || !String(raw).trim()) return [];

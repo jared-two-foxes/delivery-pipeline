@@ -80,8 +80,10 @@ Tests use a fake reviewer and require no provider credentials or model calls.
 ## Size-based starting model and telemetry
 
 A cheap model that needs many turns to converge on a large change can cost more than a stronger one
-that converges quickly. `REVIEW_MODEL_ROUTES` starts large changes on a stronger model. It is a JSON
-array ordered weakest to strongest; the last route with any threshold met wins:
+that converges quickly. Routing is on by default: changes of 400+ lines or 8+ files start on `opencode/gpt-6.2-sol`, and 1500+
+lines or 60 KB of requirements start on `opencode/gpt-6.2-astra`. `REVIEW_MODEL_ROUTES` replaces these
+defaults (`[]` turns routing off). It is a JSON array ordered weakest to strongest; the last route with
+any threshold met wins:
 
 ```sh
 export REVIEW_MODEL_ROUTES='[{"model":"opencode/gpt-6.2-sol","minLines":400,"minFiles":8},

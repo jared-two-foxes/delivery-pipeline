@@ -72,8 +72,9 @@ starts over on the new model.
 
 ## Starting on a stronger model for large changes
 
-A cheap model that takes many turns on a large change can cost more than a stronger one. With
-`REVIEW_MODEL_ROUTES` set (see `src/tools/review/README.md`), an attempt that has no `reviewModel`
+A cheap model that takes many turns on a large change can cost more than a stronger one. Routing is on by
+default (`REVIEW_MODEL_ROUTES` overrides the routes and `[]` disables it; see
+`src/tools/review/README.md`), so an attempt that has no `reviewModel`
 starts on the model of the largest matching route, judged from the diff against `baseRef` and the size
 of the approved requirements (the design is included, so large designs route up even on a first
 attempt). The choice is retained as `reviewModel`, so continuations inherit it and escalation continues

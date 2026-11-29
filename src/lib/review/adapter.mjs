@@ -6,7 +6,7 @@ import { mkdtemp, readFile, writeFile, rm, lstat, readlink } from 'node:fs/promi
 import { tmpdir, homedir } from 'node:os';
 import path from 'node:path';
 import { reviewRequest, reviewStep, validateReviewResult } from './client.mjs';
-import { parseRoutes, routeModel, changeSize } from './routing.mjs';
+import { resolveRoutes, routeModel, changeSize } from './routing.mjs';
 import { recordReview, numericUsage } from './telemetry.mjs';
 export { validateReviewResult } from './client.mjs';
 
@@ -174,7 +174,7 @@ async function reviewOnce(args, context, options, attempt = 0) {
     const head = args.headRef === undefined || args.headRef === ':working'
       ? ':working' : await commit(repository, args.headRef, context.abort);
     // A caller-chosen model always wins; otherwise a configured size route may start higher.
-    const routes = args.model === undefined ? parseRoutes(process.env.REVIEW_MODEL_ROUTES) : [];
+    const routes = args.model === undefined ? resolveRoutes() : [];
     size = await changeSize(repository, base, head, args.requirements);
     const start = routeModel(routes, size);
     if (start) { settings.model = start; routed = true; }

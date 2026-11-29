@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parseRoutes, routeModel, changeSize } from "../../src/lib/review/routing.mjs";
+import { parseRoutes, resolveRoutes, DEFAULT_ROUTES, routeModel, changeSize } from "../../src/lib/review/routing.mjs";
 import { telemetryPath, numericUsage, recordReview } from "../../src/lib/review/telemetry.mjs";
 import { reviewChanges } from "../../src/lib/review/adapter.mjs";
 
@@ -111,4 +111,13 @@ test("invalid routes fail the review without escalating; setup failures are not 
   delete process.env.REVIEW_MODEL_ROUTES;
   const ref = await reviewChanges({ repository: r.dir, baseRef: "no-such-ref", requirements: "x", escalationModels: ["a/b"] }, {}, r.options);
   assert.equal(ref.status, "ERROR"); assert.equal(ref.attempts.length, 1);
+});
+
+test("built-in routes apply when unset, and an empty array turns routing off", () => {
+  assert.equal(resolveRoutes({}), DEFAULT_ROUTES);
+  assert.deepEqual(resolveRoutes({ REVIEW_MODEL_ROUTES: "[]" }), []);
+  assert.equal(parseRoutes(JSON.stringify(DEFAULT_ROUTES)).length, DEFAULT_ROUTES.length);
+  assert.equal(routeModel(DEFAULT_ROUTES, { files: 2, lines: 50, requirementsBytes: 1000 }), undefined);
+  assert.equal(routeModel(DEFAULT_ROUTES, { files: 1, lines: 450, requirementsBytes: 1000 }), "opencode/gpt-6.2-sol");
+  assert.equal(routeModel(DEFAULT_ROUTES, { files: 1, lines: 10, requirementsBytes: 70000 }), "opencode/gpt-6.2-astra");
 });
