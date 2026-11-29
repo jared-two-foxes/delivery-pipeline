@@ -26,7 +26,10 @@ requirements without changing the fixed task requirements. Old and new commands
 remain in linked receipts; all invalidated checks and Review run again; unchanged checks can be reused only
 with the explicit measured-environment declaration described in [RECOVERY.md](../RECOVERY.md). This allows a missing
 `sh` command to be replaced with an equivalent native invocation, not a failing
-test to be bypassed. Semantic coverage remains a Pi/Review responsibility; a reason
+test to be bypassed. The one exception is a failure that names only files outside the change set and
+reproduces identically at `baseRef`: `repair_check` may scope that command to the changed files when
+its reason records the baseline proof (the failing files, the baseline commit, the reproduced output).
+The tools do not verify the proof; Review sees the reason and judges it. Semantic coverage remains a Pi/Review responsibility; a reason
 alone is not proof of equivalence. Contract or validator changes require Design
 recovery. For a malformed evaluator on a recognized test runner, use the
 `repair_check` update with `useMeaningfulTestEvaluator: true` after the approved

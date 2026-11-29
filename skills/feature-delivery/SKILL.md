@@ -173,6 +173,16 @@ dialog: state in chat exactly what is being accepted, take their yes, and it rec
 **`accepted`**. Call it only when the user explicitly asks: never on your own initiative, never as
 part of this workflow, and never to make a failed or unchecked feature look finished. It needs a
 `checked` or `verified` result and ends on any later graph or history change.
+Before creating a corrective issue, triage each failure against the original baseline: compare
+the names in its output with the feature's change set (`git diff --name-only <featureBaseRef>`)
+and rerun the same command at that baseline in a detached `git worktree` outside the repository.
+A failure that names no changed file and reproduces identically at the baseline is **pre-existing**:
+it is not this feature's defect, so do not open a corrective issue or edit unrelated files. Put
+lint/format checks in `integrationChecks` scoped to the changed files, or narrow `testCommand` with
+the runner's own exclusion for exactly the baseline-failing tests, and rerun. Report each excluded
+failure and its baseline proof to the user as known pre-existing, never as passing. If it cannot
+be scoped away, stop and report it as blocked by a pre-existing failure. Anything that names a
+changed file, or does not reproduce at the baseline, is introduced.
 Resolve a failed check through a corrective issue (design, implement, checkpoint)
 without further approval prompts, then rerun the checks. Preserve original criteria
 and every historical failure. Stop on material scope changes as above.

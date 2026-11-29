@@ -60,6 +60,11 @@ ambiguity never blocks a legitimate check. It is not applied when the design gra
 finished, because designs are free text owned by Scaffold; the first attempt is where a
 structured plan first exists. The final `validate_feature` plan is full-project by design.
 
+Prefer lint, formatter and type checks scoped to the files the issue changes, so a failure in a file
+the change set never touched cannot block the checkpoint. A check that still fails on pre-existing
+code may be rescoped with a `repair_check` when the same failure is proven at `baseRef`
+(see [task receipts](task-receipts.md)).
+
 Choose verification during task design and include the commands and their scope
 within the approved feature direction. Use focused tests for task changes and broader regression
 checks for the final `validate_feature` gate. Inspect output to confirm relevant
