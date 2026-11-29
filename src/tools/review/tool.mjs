@@ -15,6 +15,8 @@ export function createReviewTool(Type, reviewer = reviewChanges) {
       headRef: Type.Optional(Type.String({ description: 'Committed target ref; omit or use :working for the working tree' })),
       requirements: Type.String({ description: 'Plain-text review scope, requirements and edge cases; not a file path' }),
       model: Type.Optional(Type.String({ description: 'Reviewer; explicit value overrides REVIEW_MODEL, then opencode/gpt-6.1-sol' })),
+      escalationModels: Type.Optional(Type.Array(Type.String(), { maxItems: 5,
+        description: 'Stronger reviewers tried in order only if a run fails to complete (INDETERMINATE, timeout, malformed output); defaults to REVIEW_ESCALATION_MODELS (comma-separated). A completed verdict is never re-run' })),
       wallClockBudgetSecs: Type.Optional(Type.Integer({ minimum: 1, maximum: 600, description: 'Review seconds; default 180' })),
       maxTurns: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: 'Model turns; default 20' })),
       maxCostUsd: Type.Optional(Type.Number({ minimum: 0, description: 'Optional cost ceiling in USD' })),

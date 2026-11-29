@@ -37,6 +37,7 @@ export const FAILURE_CODES = {
   TERMINAL_RECEIPT_PENDING: { owner: B, next: ["Another process holds the terminal receipt. Retry once; if it persists, report it."] },
   EVIDENCE_RETENTION_FAILED: { owner: B, next: ["The result could not be stored in the ledger. Check that Scaffold is installed and the ledger is writable; do not reapply operations."] },
   REVIEW_FAILED: { owner: A, next: ["The independent review did not produce a result. Retry once; if it fails again, check the review service and credentials (INFRASTRUCTURE_PAUSED guidance applies)."] },
+  INVALID_CONFIGURATION: { owner: U, next: ["A review setting from the environment is invalid (for example REVIEW_MODEL_ROUTES); message names it. Fix the variable; nothing was changed."] },
   TIMEOUT: { owner: U, next: ["A subprocess exceeded its deadline. Source was preserved; raise the time budget or narrow the work, then retry."] },
   CLEANUP_FAILED: { owner: A, next: ["Temporary review files could not be removed. The review result is unaffected; clear them manually if they persist."] },
   // Requests and Scaffold responses

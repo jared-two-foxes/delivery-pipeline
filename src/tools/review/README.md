@@ -47,7 +47,20 @@ Defaults are 180 seconds and 20 turns; `wallClockBudgetSecs` (1-600) and
 `maxTurns` (1-100) override them. Optional `maxCostUsd` (finite, nonnegative),
 `maxToolCalls` (1-10000), `maxRepeatedActions` (1-100) and
 `maxCompletionAttempts` (1-100) are forwarded only when supplied. Omitted
-optional limits retain the review engine defaults; there is no automatic retry.
+optional limits retain the review engine defaults.
+
+## Model escalation
+
+By default a run is attempted once. Supply `escalationModels` (up to 5, weakest
+first) or set `REVIEW_ESCALATION_MODELS` (comma-separated) to retry with a
+stronger model when the run fails to complete: `INDETERMINATE` (e.g. budget
+exhausted), or `ERROR` with reason `REVIEW_FAILED` raised after the reviewer started (malformed or invalid result),
+`TIMEOUT` or `OUTPUT_LIMIT`. Each attempt gets the full budgets. A completed
+`APPROVED`/`CHANGES_REQUESTED` verdict is never re-run, and cancellation, a
+missing binary, repository changes and cleanup failures are never escalated.
+The final result carries `attempts` (`model`, `status`, `reason` per run) and
+`model` is the one that produced it; if every model fails, the last result
+(still never an approval) is returned.
 
 ## Safety and results
 
@@ -63,3 +76,33 @@ and suggestions remain separate. `INDETERMINATE` and `ERROR` never approve a
 change. Missing tools, invalid results, cancellation, timeout, excessive output,
 repository changes and cleanup failures are surfaced without applying fixes.
 Tests use a fake reviewer and require no provider credentials or model calls.
+
+## Size-based starting model and telemetry
+
+A cheap model that needs many turns to converge on a large change can cost more than a stronger one
+that converges quickly. Routing is on by default: changes of 400+ lines or 8+ files start on `opencode/gpt-6.2-sol`, and 1500+
+lines or 60 KB of requirements start on `opencode/gpt-6.2-astra`. `REVIEW_MODEL_ROUTES` replaces these
+defaults (`[]` turns routing off). It is a JSON array ordered weakest to strongest; the last route with
+any threshold met wins:
+
+```sh
+export REVIEW_MODEL_ROUTES='[{"model":"opencode/gpt-6.2-sol","minLines":400,"minFiles":8},
+                             {"model":"opencode/gpt-6.2-astra","minLines":1500,"minRequirementsBytes":60000}]'
+```
+
+Thresholds are `minFiles`, `minLines` (added plus deleted, base to head) and `minRequirementsBytes`
+(a proxy for how many obligations the review must check). Precedence: explicit `model`, then a
+matching route, then `REVIEW_MODEL`, then the default. Untracked files count as whole files, not lines.
+A route matching a model in `escalationModels` continues the chain after that model. An invalid value
+fails the review with `INVALID_CONFIGURATION` and is never escalated. `execute_and_review` applies the
+same routes when an attempt has no `reviewModel`; the chosen model is retained like any other.
+
+Every review run appends one line to `~/.delivery-pipeline/review-telemetry.jsonl` (model, status,
+reason, duration, files, lines, requirements bytes, numeric usage fields, and whether it was routed;
+no source, requirements text, findings or credentials). `REVIEW_TELEMETRY=off` disables it and
+`REVIEW_TELEMETRY_PATH` moves it; it is skipped under `node --test` unless the path is set. Tune the
+thresholds from your own data:
+
+```sh
+node scripts/review-telemetry-summary.mjs
+```

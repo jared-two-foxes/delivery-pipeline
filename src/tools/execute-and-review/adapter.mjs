@@ -1,5 +1,8 @@
 import { checkEnvironment } from "../../lib/verification/stage-reuse.mjs";
 import { prepareDelivery, deliveryEvent } from "./delivery-context.mjs";
+import { DEFAULT_TASK_REVIEW_MODEL } from "../../lib/review/client.mjs";
+import { continuationReviewModel } from "../../lib/review/escalation.mjs";
+import { resolveRoutes, routeModel, changeSize } from "../../lib/review/routing.mjs";
 import { stallDecision, infrastructureDecision, reviewEnvironment } from "./retry-policy.mjs";
 import { requireFeatureAuthorization } from "../scaffold/feature-authorization.mjs";
 import { issueFeature, scaffoldFeatures } from "../scaffold/adapter.mjs";
@@ -319,9 +322,15 @@ export async function hydrateContinuation(args, context) {
   if (args.requirements !== undefined && args.requirements !== previous.args.requirements)
     throw new Error("Use contextUpdates.add_obligation to extend retained requirements");
 
+  // A review that stopped without a verdict steps to the next model in the escalation chain.
+  const { model: reviewModel } = continuationReviewModel({
+    args, previousArgs: previous.args, previousResult: previous.result,
+  });
+
   return {
     ...previous.args,
     ...args,
+    ...(reviewModel === undefined ? {} : { reviewModel }),
     task: previous.task,
     baseRef: previous.args.baseRef,
     input: args.input,
@@ -433,6 +442,14 @@ export async function executeAndReview(args, context = {}, options = {}) {
           message:
             "Persisted review context exceeds its invocation allowance. Retain all obligations and increase reviewContextMaxBytes; no source operations were applied.",
         });
+      // With no explicit or inherited review model, a configured size route may start the review higher.
+      // The choice is retained in the args, so the attempt reconstructs and authenticates as usual.
+      if (args.reviewModel === undefined) {
+        const routed = routeModel(resolveRoutes(),
+          await changeSize(repository, args.baseRef, ":working", args.requirements));
+        if (routed) args = { ...args, reviewModel: routed };
+      }
+      options.onReviewModel?.(args.reviewModel ?? DEFAULT_TASK_REVIEW_MODEL);
       checks = verificationChecks(args);
       args = {
         ...args,
@@ -454,6 +471,7 @@ export async function executeAndReview(args, context = {}, options = {}) {
       const changedBudget =
         (priorBudget &&
           [
+            "reviewModel",
             "reviewWallClockBudgetSecs",
             "reviewMaxCostUsd",
             "reviewMaxTurns",

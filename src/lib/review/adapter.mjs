@@ -6,6 +6,8 @@ import { mkdtemp, readFile, writeFile, rm, lstat, readlink } from 'node:fs/promi
 import { tmpdir, homedir } from 'node:os';
 import path from 'node:path';
 import { reviewRequest, reviewStep, validateReviewResult } from './client.mjs';
+import { resolveRoutes, routeModel, changeSize } from './routing.mjs';
+import { recordReview, numericUsage } from './telemetry.mjs';
 export { validateReviewResult } from './client.mjs';
 
 const OUTPUT_LIMIT = 4 * 1024 * 1024;
@@ -15,8 +17,8 @@ const extraLimits = [
   ['maxRepeatedActions', '--max-repeated-actions', 100],
   ['maxCompletionAttempts', '--max-completion-attempts', 100],
 ];
-function failure(reason, message) {
-  return { schema: 'pi.review.error/v1', status: 'ERROR', reason, message };
+function failure(reason, message, model) {
+  return { schema: 'pi.review.error/v1', status: 'ERROR', reason, message, ...(model ? { model } : {}) };
 }
 function text(value, label, maximum = 200000) {
   if (typeof value !== 'string' || !value.trim() || value.includes('\0') || value.length > maximum) {
@@ -117,17 +119,65 @@ export function reviewSettings(args = {}) {
   return { budget, turns, limits, model };
 }
 
+// Reasons for which a stronger model might plausibly finish what the weaker one could not.
+// Environmental or integrity failures (cancellation, missing binary, repository mutation,
+// cleanup) are never escalated: another model cannot fix them and a retry could mask them.
+const ESCALATABLE_ERRORS = new Set(['REVIEW_FAILED', 'TIMEOUT', 'OUTPUT_LIMIT']);
+// Failures raised after the reviewer started; setup errors (bad ref, git failure) would fail identically
+// on any model, so they are never escalated.
+const afterRun = new WeakSet();
+export function isIncompleteRun(result) {
+  return result.status === 'INDETERMINATE' ||
+    (result.status === 'ERROR' && ESCALATABLE_ERRORS.has(result.reason) && afterRun.has(result));
+}
+
+export function escalationChain(args = {}, env = process.env) {
+  const raw = args.escalationModels ?? env.REVIEW_ESCALATION_MODELS ?? [];
+  const list = Array.isArray(raw) ? raw : String(raw).split(',');
+  if (list.length > 5) throw new Error('escalationModels allows at most 5 models');
+  return list.map(m => typeof m === 'string' ? m.trim() : m).filter(m => m !== '')
+    .map(m => text(m, 'Escalation model', 512));
+}
+
+// Runs the review, retrying with each escalation model in turn while the run is incomplete.
+// A completed verdict (APPROVED or CHANGES_REQUESTED) always ends the chain.
 export async function reviewChanges(args, context = {}, options = {}) {
-  let temp, outcome;
+  let chain;
+  try { chain = escalationChain(args); }
+  catch (error) { return failure('REVIEW_FAILED', error.message); }
+  if (!chain.length) return reviewOnce(args, context, options);
+  const attempts = [];
+  let result, queue = [undefined];
+  for (let index = 0; queue.length; index++) {
+    const model = queue.shift();
+    result = await reviewOnce(model === undefined ? args : { ...args, model }, context, options, index);
+    attempts.push({ model: result.model ?? model ?? args.model ?? null, status: result.status,
+      reason: result.reason });
+    if (!isIncompleteRun(result) || context.abort?.aborted) break;
+    // Only models after the one that just ran (a size-routed start may already be partway up the chain).
+    if (index === 0) queue = chain.slice(chain.indexOf(result.model) + 1);
+  }
+  return { ...result, attempts };
+}
+
+async function reviewOnce(args, context, options, attempt = 0) {
+  let temp, outcome, size, routed = false, started = false;
+  const startedAt = Date.now();
+  const settings = (() => { try { return reviewSettings(args); } catch { return {}; } })();
   try {
     text(args?.requirements, 'Review scope');
-    const settings = reviewSettings(args);
-    const { budget, model } = settings;
+    Object.assign(settings, reviewSettings(args));
+    const { budget } = settings;
     const directory = path.resolve(args.repository ?? context.worktree ?? context.directory ?? '.');
     const repository = (await git(directory, ['rev-parse', '--show-toplevel'], context.abort)).trim();
     const base = await commit(repository, args.baseRef, context.abort);
     const head = args.headRef === undefined || args.headRef === ':working'
       ? ':working' : await commit(repository, args.headRef, context.abort);
+    // A caller-chosen model always wins; otherwise a configured size route may start higher.
+    const routes = args.model === undefined ? resolveRoutes() : [];
+    size = await changeSize(repository, base, head, args.requirements);
+    const start = routeModel(routes, size);
+    if (start) { settings.model = start; routed = true; }
     const before = await snapshot(repository, base, context.abort);
     temp = await mkdtemp(path.join(tmpdir(), 'pi-review-'));
     const requirementsPath = path.join(temp, 'requirements.md');
@@ -136,6 +186,7 @@ export async function reviewChanges(args, context = {}, options = {}) {
     const step = reviewStep(requestPath, request, args.requirements, settings,
       { program: options.executable ?? undefined, prefixArgs: options.prefixArgs ?? [] });
     for (const [file, contents] of step.files) await writeFile(file, contents, { mode: 0o600 });
+    started = true;
     const output = await run(step.program, step.args, { cwd: repository, signal: context.abort,
       timeout: options.timeoutMs ?? (budget + 10) * 1000, env: await reviewEnvironment() });
     const result = validateReviewResult(JSON.parse(output.stdout), output.code);
@@ -143,16 +194,22 @@ export async function reviewChanges(args, context = {}, options = {}) {
       throw Object.assign(new Error('Repository changed during review; result is not authoritative'),
         { reason: 'REPOSITORY_CHANGED' });
     }
-    outcome = { ...result, repository, baseRef: base, headRef: head, snapshot: before, model,
+    outcome = { ...result, repository, baseRef: base, headRef: head, snapshot: before, model: settings.model,
       blockingFindings: result.findings.filter(f => f.blocking),
       suggestions: result.findings.filter(f => !f.blocking) };
   } catch (error) {
-    outcome = failure(context.abort?.aborted ? 'CANCELLED' : error.reason ?? 'REVIEW_FAILED', error.message);
+    outcome = failure(context.abort?.aborted ? 'CANCELLED' : error.reason ?? 'REVIEW_FAILED', error.message, settings.model);
+    if (started) afterRun.add(outcome);
   } finally {
     if (temp) {
       try { await rm(temp, { recursive: true, force: true }); }
-      catch { outcome = failure('CLEANUP_FAILED', 'Could not remove temporary review request files'); }
+      catch { outcome = failure('CLEANUP_FAILED', 'Could not remove temporary review request files', settings.model); }
     }
   }
+  await recordReview({ tool: 'review_changes', attempt, model: settings.model ?? null, routed,
+    status: outcome.status, reason: outcome.reason, durationMs: Date.now() - startedAt,
+    files: size?.files, lines: size?.lines, requirementsBytes: size?.requirementsBytes,
+    limits: { wallClockBudgetSecs: settings.budget, maxTurns: settings.turns },
+    usage: numericUsage(outcome.usage) });
   return outcome;
 }

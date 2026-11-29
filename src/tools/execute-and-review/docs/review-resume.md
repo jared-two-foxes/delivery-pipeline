@@ -41,3 +41,42 @@ an older binary ignores unknown flags and would silently review from the start (
 `--resume-from` but no identity support, reject every native resume as a different request). Neither
 is unsafe, but both waste the work. Feature
 validation (`validate_feature`) does not yet resume its whole-feature review.
+
+## Escalating to a stronger review model
+
+A review that stops without a verdict can be retried on a stronger model. Supply the chain once,
+weakest first, on any attempt; continuations inherit it:
+
+```
+execute_and_review { ..., reviewModel: "opencode/gpt-6-luna",
+                     reviewEscalationModels: ["opencode/gpt-6.1-sol", "<strongest>"] }
+```
+
+Within an attempt the review is a fixed, hash-guarded Conductor command, so escalation happens
+between attempts. When a continuation (`previousAttempt`) follows a review that stopped with
+`INDETERMINATE` and reason `LIMIT_EXCEEDED`, `BUDGET_EXHAUSTED`, `SESSION_STALLED` or `MODEL_FAILURE`,
+the adapter selects the next model after the one the previous attempt used and retains it as that
+attempt's `reviewModel`, so the attempt reconstructs and authenticates like any other. The review
+starts over on the new model.
+
+- Completed verdicts (`APPROVED`, `CHANGES_REQUESTED`) never escalate. Authentication, network,
+  provider, rate-limit, missing-engine and cancellation stops never escalate either; those are
+  environmental and the existing infrastructure pause still applies.
+- An explicit `reviewModel`, or `reviewResume`, on the continuation disables escalation for that
+  attempt (resume continues the previous model's conversation).
+- A changed `reviewModel` counts as a revised invocation budget, so it lifts a `RESOURCE_PAUSED`
+  stop caused by the previous review's limit. The chain is therefore the spend authorisation: keep
+  it short, and set `reviewMaxCostUsd` if cost matters.
+- When the chain is exhausted the last model is reused; the attempt is not escalated further.
+- `REVIEW_ESCALATION_MODELS` applies only to `review_changes`, not to this tool.
+
+## Starting on a stronger model for large changes
+
+A cheap model that takes many turns on a large change can cost more than a stronger one. Routing is on by
+default (`REVIEW_MODEL_ROUTES` overrides the routes and `[]` disables it; see
+`src/tools/review/README.md`), so an attempt that has no `reviewModel`
+starts on the model of the largest matching route, judged from the diff against `baseRef` and the size
+of the approved requirements (the design is included, so large designs route up even on a first
+attempt). The choice is retained as `reviewModel`, so continuations inherit it and escalation continues
+from there. An explicit `reviewModel` always wins. Each attempt that reaches the review also appends a
+line to the review telemetry file; summarize it with `node scripts/review-telemetry-summary.mjs`.
