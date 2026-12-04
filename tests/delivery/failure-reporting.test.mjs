@@ -95,6 +95,9 @@ test("a blocked result without a top-level reason is diagnosed from the review e
   const blocked = (conductor) => ({ status: "BLOCKED", stage: "REVIEW", conductor });
   const auth = failureEnvelope("execute_and_review", blocked({ review: { status: "BLOCKED", reason: "AUTHENTICATION_FAILURE", findings: [] }, checks: [] }));
   assert.deepEqual([auth.code, auth.owner, auth.message], ["AUTHENTICATION_FAILURE", "user", "Independent review stopped: AUTHENTICATION_FAILURE"]);
+  const billing = failureEnvelope("execute_and_review", blocked({ review: { status: "INDETERMINATE", reason: "PROVIDER_PAYMENT_REQUIRED", findings: [] } }));
+  assert.deepEqual([billing.code, billing.owner], ["PROVIDER_PAYMENT_REQUIRED", "user"]);
+  assert.match(billing.next[0], /HTTP 402.*balance/);
   const budget = failureEnvelope("execute_and_review", blocked({ review: { status: "BLOCKED", reason: "BUDGET_EXHAUSTED", findings: [] }, checks: [] }));
   assert.deepEqual([budget.code, budget.owner], ["BUDGET_EXHAUSTED", "agent"]);
   assert.match(budget.next[0], /budget/i);
