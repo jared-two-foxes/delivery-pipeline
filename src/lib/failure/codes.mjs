@@ -58,6 +58,7 @@ export const FAILURE_CODES = {
   AUTHENTICATION_FAILURE: { owner: U, next: ["The review service rejected its credentials. Repair the credential or configuration, then continue with one bounded attempt."] },
   NETWORK_FAILURE: { owner: U, next: ["The review service could not be reached. Wait or repair the connection, then continue with one bounded attempt after the cooldown."] },
   PROVIDER_FAILURE: { owner: U, next: ["The review provider failed. Wait or switch provider, then continue with one bounded attempt after the cooldown."] },
+  PROVIDER_PAYMENT_REQUIRED: { owner: U, next: ["The review provider returned HTTP 402 (Payment Required). Check the provider balance or choose a model covered by your subscription before retrying."] },
   RATE_LIMITED: { owner: U, next: ["The review service rate-limited the request. Wait for the cooldown, then continue with one bounded attempt."] },
   MODEL_FAILURE: { owner: U, next: ["The review model failed. Check the configured model, then continue with one bounded attempt."] },
   REVIEW_ENGINE_NOT_AVAILABLE: { owner: U, next: ["The review engine stopped before any model activity. Check review-cli, the provider credential and the model id (stderr is in the conductor output dir), then continue with the receipt in this failure as previousAttempt; reviewProbe: true runs one probe."] },

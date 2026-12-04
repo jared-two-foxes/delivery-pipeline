@@ -18,7 +18,7 @@ export function failureObservation(record) {
   else if (c?.failure) { category = c.failure.category; diagnostics = c.failure.code; }
   else if (review) {
     category = ({ AUTHENTICATION_FAILURE: 'authentication', NETWORK_FAILURE: 'network',
-      PROVIDER_FAILURE: 'provider', RATE_LIMITED: 'network', MODEL_FAILURE: 'provider',
+      PROVIDER_FAILURE: 'provider', PROVIDER_PAYMENT_REQUIRED: 'provider', RATE_LIMITED: 'network', MODEL_FAILURE: 'provider',
       BUDGET_EXHAUSTED: 'resource', LIMIT_EXCEEDED: 'resource', CANCELLED: 'resource',
       REVIEW_ENGINE_NOT_AVAILABLE: 'review_engine', SESSION_STALLED: 'review_engine' })[review.reason] ?? 'review_finding';
     diagnostics = review.status === 'CHANGES_REQUESTED' ? review.findings.filter(f => f.blocking)
