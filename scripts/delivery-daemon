@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${DELIVERY_QUEUE_DB:?Set DELIVERY_QUEUE_DB to the SQLite queue path}"
+DELIVERY_QUEUE_DB=$(realpath -m -- "$DELIVERY_QUEUE_DB")
+export DELIVERY_QUEUE_DB
+umask 077
+mkdir -p -- "$(dirname -- "$DELIVERY_QUEUE_DB")"
+
+entry="$(dirname -- "$(realpath -- "$0")")/../src/daemon/main.mjs"
+if [[ ${1:-} == run ]]; then
+  exec flock --exclusive --nonblock --conflict-exit-code 73 --no-fork \
+    "$DELIVERY_QUEUE_DB.lock" node "$entry" "$@"
+fi
+exec node "$entry" "$@"

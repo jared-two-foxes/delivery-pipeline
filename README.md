@@ -81,6 +81,10 @@ This copies only the skills (`skills/`). They call the delivery tools (`scaffold
 which come from the Pi extensions or the MCP server in `mcp/` (see [`docs/claude-code.md`](docs/claude-code.md)), so the
 agent must also have those configured. Update with `npx skills@latest update`.
 
+## Run on a dedicated server
+
+The [delivery daemon](docs/delivery-daemon.md) queues prepared Scaffold features and dispatches Codex workers.
+
 ## Develop
 
 ```sh
