@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { describe, implementNext, parseArgs, taskPrompt } from '../../pi/implement-next/loop.mjs';
+import { describe, implementNext, parseArgs, stopRecord, taskPrompt } from '../../pi/implement-next/loop.mjs';
 
 const task = id => ({ featureId: 'f', taskId: id, designRef: 'sha256:' + 'a'.repeat(64) });
 
@@ -61,4 +61,34 @@ test('a failing child session propagates and nothing is marked completed', async
   await assert.rejects(implementNext({
     max: 1, selectNext: async () => task('a'), runTask: async () => { throw new Error('boom'); }, statusOf: async () => 'completed',
   }), /boom/);
+});
+
+test('a run that stops short carries the child transcript into the stop record and the message', async () => {
+  const result = await implementNext({
+    max: Infinity,
+    selectNext: async () => task('a'),
+    runTask: async () => ({ sessionFile: '/s/child.jsonl' }),
+    statusOf: async () => 'in_progress',
+  });
+  assert.equal(result.sessionFile, '/s/child.jsonl');
+  const record = stopRecord(result, { now: new Date('2026-01-02T03:04:05Z') });
+  assert.equal(record.taskId, 'a');
+  assert.equal(record.featureId, 'f');
+  assert.equal(record.status, 'in_progress');
+  assert.equal(record.sessionFile, '/s/child.jsonl');
+  assert.equal(record.stoppedAt, '2026-01-02T03:04:05.000Z');
+  assert.match(describe(result), /may be waiting for your reply; its transcript is \/s\/child\.jsonl/);
+});
+
+test('a stop without a transcript path still says the session may be waiting', async () => {
+  const result = await implementNext({
+    max: 1, selectNext: async () => task('a'), runTask: async () => undefined, statusOf: async () => 'blocked',
+  });
+  assert.equal(stopRecord(result).sessionFile, null);
+  assert.match(describe(result), /ended blocked, not completed\. The session may be waiting for your reply\./);
+});
+
+test('stopRecord is null unless the run stopped on an issue that did not complete', () => {
+  assert.equal(stopRecord({ stopped: 'max-reached', completed: ['a'] }), null);
+  assert.equal(stopRecord({ stopped: 'no-eligible-issue', completed: [] }), null);
 });
