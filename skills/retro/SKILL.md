@@ -1,107 +1,94 @@
 ---
 name: retro
 description: >
-  Retrospective on a Scaffold feature delivery (or, if none, the current session): reads the
-  feature's ledger and review telemetry, then suggests ranked improvements to the agent's
-  environment (navigation, automated checks, review rules, steering files, tooling). Read-only.
+  Retrospective on a feature delivery: finds where the environment (checks, design contracts,
+  review guidance, steering files, tooling, information access) made the agent slow or wrong,
+  and proposes ranked, evidence-backed fixes. Read-only; changes nothing.
 disable-model-invocation: true
 ---
 
 # Retro
 
-The user has asked for a **retrospective**. You suggest improvements to the coding agent's
-**environment** so future runs go better. You change nothing: you read evidence and present
-ranked candidates.
+The user wants a **retrospective**. Find the places where this repository's environment made
+delivery slower or let a mistake through, then propose the smallest durable fix for each. A
+retro **proposes**; it never edits, never reruns checks, and never calls a write operation.
 
-## Scope
+## Choose the feature
 
-1. If the user names a feature or session, use that.
-2. Otherwise use the most recent feature delivery: find `.scaffold/features/*/ledger.jsonl`
-   with Glob, and pick the newest by modification time.
-3. If there is no delivery in the repository, use the current session. Read the session
-   transcript only as a fallback, or to explain one specific mistake.
+1. If the user names a feature, use it.
+2. Otherwise call `scaffold_tasks` with operation `list` and use the feature in progress, or
+   the most recent one if none is in progress.
+3. With no feature in the repository, run the retro on the current session transcript and say
+   that the evidence is weaker.
 
-## Gather evidence (read-only)
+## Gather evidence through the pipeline's read-only tools
 
-The guard denies `Edit`, `Write` and most shell commands, and every direct `scaffold`,
-`executor`, `review-cli` or `conductor` call, while a delivery is active. Use **Read** and
-**Grep** only. Do not run builds, tests or the delivery CLIs to gather evidence.
+Read Scaffold state only through its tools, never by opening `.scaffold/` files: the
+architecture makes Scaffold the only state owner. Use only these reads:
 
-- **Ledger** (`.scaffold/features/<feature>.<instance>/ledger.jsonl`, one JSON object per line):
-  - `failure-record` entries. Each carries a failure object with `code`, `stage`, `owner`
-    (`agent`, `user` or `bug`), `message` and `next`. Grep for `"failure-record"`, then read
-    the matching lines.
-  - `attempt-record` entries, to count attempts per issue and see which ones needed several.
-  - `checkpoint-record` and `validation-*` entries, to see what was checkpointed and what
-    failed validation.
-  - If the entry shape differs from this, say so and quote one entry. Do not guess fields.
-- **Review telemetry** (`~/.delivery-pipeline/review-telemetry.jsonl`, if it exists): outcome,
-  model and size per review. `REVIEW_TELEMETRY=off` means none was written. Say so rather than
-  inferring a result.
-- **Artifacts** under the feature directory, only where a failure record points at one.
+- `scaffold_tasks` `summary` (feature): coverage, phases, blocked and failed issues.
+- `scaffold_tasks` `issue` (per issue): design, checks, attempts and recorded failures. Read
+  every issue that has a failure, was blocked, or needed more than one attempt.
+- `scaffold_tasks` `requirements`: which requirements stayed unmapped or were corrected later.
+- `inspect_issue_attempt`: the receipt of a failed or repeated attempt, for its failure
+  `code`, `stage`, `owner` and evidence.
+- `inspect_feature_validation`: the final checks and what they reported.
+- `inspect_feature_drift`: only if the history shows rebases, foreign commits or suspensions.
+- `~/.delivery-pipeline/review-telemetry.jsonl`, read with Read, if it exists: review outcome
+  by model and change size. `REVIEW_TELEMETRY=off` means it was not written, so say so.
+- The session transcript: only to explain one specific mistake the tools cannot show.
 
-Record each line you rely on (ledger sequence or line number, telemetry line) so every
-candidate can be checked.
+Cite every finding by issue id, attempt id, failure code or telemetry line. Do not restate
+remedies from the failure table: the `next` text in each failure is the single source for that.
 
-## Classify
+The guard blocks `Edit`, `Write`, most shell commands and direct `scaffold`, `executor`,
+`review-cli` and `conductor` calls while a delivery is active. Stay within these reads; do not
+run builds, tests or the CLIs to check a hypothesis.
 
-Sort each finding first by who has to act, using the failure `owner`:
+## Classify each finding
 
-- **Pipeline defect** (`owner: bug`, or codes such as `PROTOCOL_MISMATCH` or `INTERNAL_ERROR`):
-  report it as a defect for the pipeline's maintainers. It is not a steering fix.
-- **Decision for the user** (`owner: user`): report what needs deciding. Do not suggest a fix.
-- **Agent-fixable** (`owner: agent`, or no failure at all): assign one of the categories below.
+Name the environment layer that should have prevented or shortened the problem:
 
-Categories:
-
-- **Navigation**: did the agent struggle to find the right files, or to find hidden
-  dependencies between them? A navigation pointer may help. *Use when* an issue took many
-  attempts while the agent searched for information.
-- **Automated checks**: could a lint, type, test or filesystem check have caught a mistake?
-  Read the repo's own check scripts and CI first, so an existing check that is unwired or
-  broken is the finding, not a new one. A repo with no guardrail at all is itself a finding.
-  *Use when* the agent made a mistake a check could have caught.
-- **Review rules**: should the independent review be given a new rule, or should an existing
-  one be removed or clarified? Classify the violation first. A **mechanical** violation (a
-  fixed syntactic pattern, a banned API, an import shape, a file-location rule) needs a
-  deterministic check, such as a lint rule or a CI job, not a review rule. Reserve review
-  rules for **judgement calls** that no check could make. *Use when* review missed a mistake
-  that a check could not have caught.
-- **Steering files**: are instructions in `AGENTS.md` or `CLAUDE.md` (repo or user scope)
-  better as checks, or are they unused? Those files should hold only navigation pointers.
-  *Use when* a steering file is long, or the same instruction keeps being ignored.
-- **Tool economy**: did a tool call cost a lot of context or time, and could it be narrowed?
-  *Use when* one call dominated the evidence.
-- **No-ops**: do any steering instructions change nothing the agent does? *Use when* the
-  steering files are long.
-- **Information access**: was a fact the agent needed unavailable to it, such as a log or a
-  service's output? *Use when* a failure came from missing information.
+| Layer | Symptom in the evidence | Where the fix goes |
+|---|---|---|
+| **Pipeline defect** | `owner: bug`, `PROTOCOL_MISMATCH`, `INTERNAL_ERROR`, or a tool that returned an inconsistent state | A bug for the pipeline's maintainers. Not a steering fix. |
+| **Decision for the user** | `owner: user`, a scope or requirement question the agent could not settle | Report the decision needed. Do not propose a fix. |
+| **Design contract gap** | An issue's design lacked a precondition, postcondition or edge case that the attempts later hit | The issue design, via `/skill:design`. Name the missing contract line. |
+| **Missing check** | A mistake a lint, type, test or CI job could have caught; or a configured check that is unwired or broken | A deterministic check in the repo's own tooling, added to the issue's `checks` where it belongs. Read the repo's check scripts and CI first. |
+| **Review gap** | The independent review passed something a rule should have caught | A **mechanical** rule becomes a check, not a review rule. Only a **judgement** call goes into review guidance. |
+| **Steering gap** | The agent did not know a convention, or an `AGENTS.md` instruction is ignored, too long or stale | The nearest `AGENTS.md` in the cascade. The reviewer reads the same files, so one fix serves both. Keep them to navigation pointers and short rules. |
+| **Navigation** | Many reads or searches to find the right file, or a hidden dependency between files | A pointer in the nearest `AGENTS.md`, or a link to the doc that already holds it. |
+| **Information access** | A fact the agent needed was not available: a service's output, a log, a dev server | Expose it to the agent: retain the output or make it readable. |
+| **Tool friction** | Denied commands, repeated retries, or a costly call where a read-only tool would do | Use the right tool, or a narrower one. Report a guard that blocks a legitimate read-only check as a finding for the maintainers. |
 
 ## Rank and present
 
-Order by severity: repeated failures and pipeline defects first, then the candidates that cost
-the most attempts or time. For each candidate give:
+Rank by impact on delivery: pipeline defects and repeated failures first, then findings that
+cost the most attempts. Present a table with these columns:
 
-1. **Evidence**: the ledger sequence numbers, telemetry lines or transcript lines it rests on.
-2. **Category** and the **proposed change**, in one or two sentences.
-3. **Who applies it**: a pipeline defect goes to the maintainers. A steering or check change
-   goes to the user, to apply after the delivery ends. Memory files cannot be written while a
-   guarded delivery is active.
+| # | Layer | Evidence | Proposed change | Where it goes | Who applies it |
 
-Finish by stating what you could not verify, such as a missing telemetry file or an entry
-shape you did not recognise. If the evidence shows no real problem, say so. Do not invent
-candidates to fill the list.
+Then list:
 
-## Reference
+- **Not verified:** anything you could not check, such as a missing telemetry file or an
+  unrecognised record.
+- **Not a problem:** patterns you looked at and ruled out, when that helps the user trust the
+  list.
 
-Every change goes through two stages: **implementation**, which has the most context pressure
-because it explores, writes code and debugs, and **review**, which receives a diff and needs
-little exploration. So the review should enforce coding standards, and the implementer should
-not carry them. Keep steering files short. Put detail in referenced docs, and prefer a check
-over a sentence of instruction whenever a check can express the rule.
+If the evidence shows no real problem, say that plainly. Do not invent findings to fill the
+table.
+
+## After the retro
+
+- Changes to `AGENTS.md`, checks and source go to the user. Steering files cannot be written
+  while a guarded delivery is active, so apply them after the delivery ends, or let the user
+  choose.
+- A design-contract gap is a change to an issue, so it goes through `/skill:design`, not a
+  direct edit.
+- Keep the retro itself out of the repo unless the user asks for a file.
 
 ---
 
-Adapted from the `retro` skill in [mattpocock/skills](https://github.com/mattpocock/skills)
-(MIT License, Copyright (c) 2026 Matt Pocock). The delivery-specific evidence sources and
-classification are this repository's own.
+Inspired by the `retro` skill in [mattpocock/skills](https://github.com/mattpocock/skills)
+(MIT License, Copyright (c) 2026 Matt Pocock). This version is rebuilt around the delivery
+pipeline's own state and tools and shares no text with the original.
