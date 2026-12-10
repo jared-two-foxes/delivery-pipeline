@@ -1,0 +1,104 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  requirementMatchKey,
+  resolveRequirementAssessments,
+  requirementNormalisations,
+  unverifiedRequirements,
+} from "../../src/lib/verification/requirements.mjs";
+
+const item = (id) => ({ id: "requirement:" + id, requirement: id, text: id, roles: ["contribute"] });
+const assess = (id, disposition = "verified", evidence = "Inspected the change") => ({ obligation_id: id, disposition, evidence });
+const resolve = (items, assessments) => resolveRequirementAssessments(items, { obligation_assessments: assessments });
+
+test("match keys ignore the requirement: prefix, case and surrounding whitespace", () => {
+  assert.equal(requirementMatchKey("requirement:SA-698.Needs-Attention"), "sa-698.needs-attention");
+  assert.equal(requirementMatchKey("  Requirement : SA-698.needs-attention "), "sa-698.needs-attention");
+  assert.equal(requirementMatchKey("SA-698.needs-attention"), "sa-698.needs-attention");
+  assert.equal(requirementMatchKey("requirement:"), null);
+  assert.equal(requirementMatchKey(42), null);
+});
+
+test("1.1 an exact canonical id resolves with no normalisation", () => {
+  const r = resolve([item("SA-1.a")], [assess("requirement:SA-1.a")]);
+  assert.equal(r.byId.get("requirement:SA-1.a").assessedAs, null);
+  assert.deepEqual(r.normalisations, []);
+});
+
+test("1.1 a missing prefix, other case or whitespace resolves and records the normalisation", () => {
+  for (const spelled of ["SA-1.a", "sa-1.A", "  requirement:SA-1.a  ", "REQUIREMENT:sa-1.a", "requirement : SA-1.a"]) {
+    const r = resolve([item("SA-1.a"), item("SA-1.b")], [assess(spelled), assess("requirement:SA-1.b")]);
+    assert.equal(r.byId.get("requirement:SA-1.a").assessment.obligation_id, spelled, spelled);
+    assert.deepEqual(r.normalisations, [{ requirement: "SA-1.a", canonical: "requirement:SA-1.a", assessed_as: spelled }]);
+    assert.deepEqual(unverifiedRequirements([item("SA-1.a"), item("SA-1.b")],
+      { obligation_assessments: [assess(spelled), assess("requirement:SA-1.b")] }), []);
+  }
+});
+
+test("an exact match always wins over a normalised one", () => {
+  const r = resolve([item("SA-1.a")], [assess("SA-1.a", "unresolved"), assess("requirement:SA-1.a")]);
+  assert.equal(r.byId.get("requirement:SA-1.a").assessment.disposition, "verified");
+  assert.deepEqual(r.normalisations, []);
+});
+
+test("1.2 an id matching no required id is not assessed", () => {
+  const items = [item("SA-1.a")];
+  const r = resolve(items, [assess("SA-1.b"), assess("requirement:"), assess("feature_criterion_0")]);
+  assert.equal(r.byId.size, 0);
+  assert.deepEqual(unverifiedRequirements(items, { obligation_assessments: [assess("SA-1.b")] })
+    .map((x) => [x.id, x.assessed]), [["requirement:SA-1.a", "not assessed"]]);
+});
+
+test("1.2 an id matching more than one required id is never guessed", () => {
+  const items = [item("SA-1.a"), item("sa-1.A")];
+  const r = resolve(items, [assess("SA-1.A")]);
+  assert.equal(r.byId.size, 0);
+  assert.deepEqual(r.normalisations, []);
+  assert.equal(unverifiedRequirements(items, { obligation_assessments: [assess("SA-1.A")] }).length, 2);
+  // Exact ids still resolve even when their keys collide.
+  assert.equal(resolve(items, [assess("requirement:SA-1.a")]).byId.size, 1);
+});
+
+test("1.2 a required id claimed by two exact assessments is not assessed, in either order", () => {
+  const items = [item("SA-1.a")];
+  for (const pair of [
+    [assess("requirement:SA-1.a"), assess("requirement:SA-1.a", "unresolved")],
+    [assess("requirement:SA-1.a", "unresolved"), assess("requirement:SA-1.a")],
+    [assess("requirement:SA-1.a"), assess("requirement:SA-1.a")],
+  ]) {
+    assert.equal(resolve(items, pair).byId.size, 0);
+    assert.deepEqual(unverifiedRequirements(items, { obligation_assessments: pair }).map((x) => x.assessed), ["not assessed"]);
+    // A further non-canonical claim cannot settle a contested requirement either.
+    assert.equal(resolve(items, [...pair, assess("SA-1.a")]).byId.size, 0);
+  }
+});
+
+test("1.2 a required id claimed by two non-canonical assessments is not assessed", () => {
+  const items = [item("SA-1.a")];
+  const r = resolve(items, [assess("SA-1.a"), assess("sa-1.a", "unresolved")]);
+  assert.equal(r.byId.size, 0);
+  assert.deepEqual(unverifiedRequirements(items, { obligation_assessments: [assess("SA-1.a"), assess("sa-1.a")] })
+    .map((x) => x.assessed), ["not assessed"]);
+});
+
+test("a normalised assessment keeps its disposition and evidence rules", () => {
+  const items = [item("SA-1.a")];
+  const open = (a) => unverifiedRequirements(items, { obligation_assessments: [a] }).map((x) => x.assessed);
+  assert.deepEqual(open(assess("SA-1.a", "not_applicable")), ["not_applicable"]);
+  assert.deepEqual(open(assess("SA-1.a", "unresolved")), ["unresolved"]);
+  assert.deepEqual(open({ obligation_id: "SA-1.a", disposition: "verified", evidence: " " }), ["verified without evidence"]);
+});
+
+test("non-requirement obligation ids are untouched by normalisation", () => {
+  const items = [item("finding-abc")];
+  // A requirement whose own id resembles a finding still needs its canonical prefix or exact key.
+  assert.equal(resolve(items, [assess("FINDING-ABC")]).byId.size, 1);
+  assert.equal(resolve([], [assess("finding-abc")]).byId.size, 0);
+});
+
+test("requirementNormalisations reads a delivery context's required items", () => {
+  const context = { contractItems: [item("SA-1.a"), { ...item("SA-1.z"), roles: [] }, { id: "feature_objective-x", text: "o" }] };
+  assert.deepEqual(requirementNormalisations(context, { obligation_assessments: [assess("SA-1.a"), assess("SA-1.z")] }),
+    [{ requirement: "SA-1.a", canonical: "requirement:SA-1.a", assessed_as: "SA-1.a" }]);
+  assert.deepEqual(requirementNormalisations(undefined, undefined), []);
+});

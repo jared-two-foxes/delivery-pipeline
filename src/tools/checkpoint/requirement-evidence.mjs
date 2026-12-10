@@ -14,6 +14,7 @@ import {
   requirementBinding,
   unverifiedRequirements,
   describeUnverifiedRequirements,
+  resolveRequirementAssessments,
 } from "../../lib/verification/requirements.mjs";
 
 const requireValue = (ok, message) => { if (!ok) throw new Error(message); };
@@ -53,8 +54,9 @@ export async function plannedRequirementEvidence(repository, feature, record, re
   const review = record.result?.conductor?.review;
   const open = unverifiedRequirements(reviewed, review);
   requireValue(open.length === 0, describeUnverifiedRequirements(open));
+  const { byId } = resolveRequirementAssessments(reviewed, review);
   return current.flatMap((r) => {
-    const assessment = review.obligation_assessments.find((a) => a.obligation_id === requirementObligationId(r.id));
+    const { assessment, assessedAs } = byId.get(requirementObligationId(r.id));
     const binding = r.binding;
     return r.roles.map((role) => ({
       artifact: {
@@ -72,11 +74,13 @@ export async function plannedRequirementEvidence(repository, feature, record, re
         tree: record.after.tree,
         design,
         binding,
+        // Evidence always cites the canonical id; the reviewer's own spelling is kept only when it differed.
         review: {
           review_id: review.review_id,
-          obligation_id: assessment.obligation_id,
+          obligation_id: requirementObligationId(r.id),
           disposition: assessment.disposition,
           evidence: assessment.evidence,
+          ...(assessedAs === null ? {} : { assessed_as: assessedAs }),
         },
       },
       association: {
@@ -210,9 +214,10 @@ export async function planRebinding(repository, feature, view, authenticate) {
     if (!reviewed || !reviewed.roles.includes(entry.role) || unverifiedRequirements([reviewed], review).length) {
       skip("the retained review did not verify this requirement in this role"); continue;
     }
-    const assessment = review.obligation_assessments.find((a) => a.obligation_id === requirementObligationId(entry.requirement));
-    plan.push({ entry, binding, holders: current, review: { review_id: review.review_id, obligation_id: assessment.obligation_id,
-      disposition: assessment.disposition, evidence: assessment.evidence } });
+    const { assessment, assessedAs } = resolveRequirementAssessments([reviewed], review).byId.get(reviewed.id);
+    plan.push({ entry, binding, holders: current, review: { review_id: review.review_id,
+      obligation_id: requirementObligationId(entry.requirement), disposition: assessment.disposition,
+      evidence: assessment.evidence, ...(assessedAs === null ? {} : { assessed_as: assessedAs }) } });
   }
   return { plan, skipped };
 }

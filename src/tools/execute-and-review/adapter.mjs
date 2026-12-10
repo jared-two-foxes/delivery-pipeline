@@ -20,6 +20,7 @@ import { stripInternalReviewArgs, withReviewCheckpoint } from "../../lib/review/
 import { retainAttempt } from "../../lib/evidence/attempts.mjs";
 import { ensureWorkDirectory } from "../../lib/git/workspace.mjs";
 import { verificationFailure } from "../../lib/verification/result.mjs";
+import { requirementNormalisations } from "../../lib/verification/requirements.mjs";
 import { taskHasNoDelta } from "../../lib/verification/no-delta.mjs";
 import {
   readTaskHandoff,
@@ -776,6 +777,8 @@ export async function executeAndReview(args, context = {}, options = {}) {
         workflow: workflow ?? null,
         reviewSnapshot,
         result,
+        // Additive: how the review's requirement ids were matched to canonical ids (empty when all exact).
+        requirementNormalisations: requirementNormalisations(args.deliveryContext, result.conductor?.review),
       });
       return await finishDelivery({
         ...result,

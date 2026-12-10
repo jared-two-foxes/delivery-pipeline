@@ -66,8 +66,9 @@ test("required requirements need an explicit verified assessment by their stable
   const open = (assessments) => unverifiedRequirements(required, { obligation_assessments: assessments }).map((r) => r.assessed);
   assert.deepEqual(open([assess("requirement:SA-1.AC1", "verified")]), []);
   assert.deepEqual(open([]), ["not assessed"]);
-  // The bare ticket id, a positional id or a sibling id never closes it.
-  assert.deepEqual(open([assess("SA-1.AC1", "verified"), assess("feature_criterion_0", "verified")]), ["not assessed"]);
+  // A positional id or a sibling id never closes it; the unambiguous bare ticket id does (SA-701).
+  assert.deepEqual(open([assess("feature_criterion_0", "verified"), assess("requirement:SA-1.AC2", "verified")]), ["not assessed"]);
+  assert.deepEqual(open([assess("SA-1.AC1", "verified")]), []);
   assert.deepEqual(open([assess("requirement:SA-1.AC1", "not_applicable")]), ["not_applicable"]);
   assert.deepEqual(open([assess("requirement:SA-1.AC1", "unresolved")]), ["unresolved"]);
   assert.deepEqual(open([{ obligation_id: "requirement:SA-1.AC1", disposition: "verified", evidence: " " }]),
@@ -96,7 +97,8 @@ test("with several requirements, one bad assessment is enough to block, and it i
   assert.deepEqual(unverifiedRequirements(items, { obligation_assessments: good }), []);
   for (const [bad, shown] of [
     [good.filter((a) => a.obligation_id !== "requirement:B"), "not assessed"],
-    [good.map((a) => a.obligation_id === "requirement:B" ? { ...a, obligation_id: "requirement:b" } : a), "not assessed"],
+    // A case variant now resolves (SA-701 1.1); an id naming no required requirement does not.
+    [good.map((a) => a.obligation_id === "requirement:B" ? { ...a, obligation_id: "requirement:B2" } : a), "not assessed"],
     [good.map((a) => a.obligation_id === "requirement:B" ? { ...a, disposition: "unresolved" } : a), "unresolved"],
     [good.map((a) => a.obligation_id === "requirement:B" ? { ...a, evidence: "" } : a), "verified without evidence"],
   ])
@@ -198,6 +200,13 @@ test("finalization refuses evidence when Scaffold's mapping no longer matches wh
     [{ ...current[0], verifiers: ["T", "V"] }, current[1]],
   ])
     await assert.rejects(plan(changed), /REQUIREMENT_SCOPE_CHANGED/);
+  // A bare-id assessment still yields evidence citing the canonical id, recording the reviewer's spelling.
+  record.result.conductor.review.obligation_assessments = [assess(" sa-1.ac1 ", "verified")];
+  const normalised = await plan(current);
+  assert.equal(normalised[0].artifact.review.obligation_id, "requirement:SA-1.AC1");
+  assert.equal(normalised[0].artifact.review.assessed_as, " sa-1.ac1 ");
+  assert.equal(normalised[0].association.requirement, "SA-1.AC1");
+  assert.equal(planned[0].artifact.review.assessed_as, undefined);
   // A review that did not verify the requirement never becomes evidence.
   record.result.conductor.review.obligation_assessments = [assess("requirement:SA-1.AC1", "not_applicable")];
   await assert.rejects(plan(current), /requirement:SA-1\.AC1 \[not_applicable\]/);
