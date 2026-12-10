@@ -13,7 +13,8 @@ contract; Cargo build/test exit status is normally sufficient. The last check's
 source/index boundary is captured before its condition is evaluated. Pi retains
 the condition decision in its command-prefix evidence before an automatic commit.
 Review always has a condition that validates complete `review.result/v1` output
-and requires `APPROVED` with no blocking findings before the commit entry runs.
+(including any `obligation_assessments` and `unanswered_obligations`) and requires
+`APPROVED` with no blocking findings before the commit entry runs.
 
 ```json
 [
@@ -24,17 +25,22 @@ and requires `APPROVED` with no blocking findings before the commit entry runs.
 ```
 
 The actual Executor and Review entries run through `input-guard.mjs` using Node.
-Their arguments bind SHA-256 identities of `executor.json`, `review.json`, and
-`requirements.md`. The guard checks the files immediately before and after the
+Their arguments bind SHA-256 identities of `executor.json` and `review.json` (and,
+for a retained `review.request/v1` attempt, `requirements.md`). The guard checks the files immediately before and after the
 external tool runs and fails the command if any input changed. The stage receipt
 retains that exact guarded invocation, and authenticated task evidence verifies
 its input identities against the originally retained values.
 
 The paths illustrate a normal repository; linked worktrees use `git rev-parse
 --git-path` to resolve their metadata. `executor.json` contains the exact operations
-array. `review.json` uses `review.request/v1`, the same repository and fixed full
-base SHA, `head_ref: ":working"`, and `requirements` pointing to a UTF-8 file of
-**complete original requirements**. Provider/model/budget settings are CLI flags,
+array. `review.json` uses `review.request/v2`: the same repository and fixed full
+base SHA, `head_ref: ":working"`, the **complete rendered issue context** inline in
+`context`, and the enforced items in `obligations` (`{id, question}`; see below).
+Receipts retained before this change used `review.request/v1` with `requirements`
+pointing to a UTF-8 file of the complete original requirements; authentication
+re-derives whichever schema the receipt retained, so they still verify. The
+standalone `review_changes` tool and feature validation still use v1.
+Provider/model/budget settings are CLI flags,
 not fields in that Review request. Defaults are 180 review seconds and 20 turns;
 explicit `review*` overrides are forwarded. Review's own defaults govern omitted
 extra limits. These defaults are caller policy, not Conductor's old scaled budgets.
@@ -44,6 +50,51 @@ which preserves that command's stdout/stderr and exit status and records the
 source/index snapshot immediately before Review. The adapter wraps each stage to
 retain its actual exit status, then appends the verified Git commit command to
 **the same Conductor command list**. Normal delivery uses exactly one runner invocation.
+
+## Review obligations and requirement outcomes
+
+`obligations` lists, in a deterministic order, each canonical `requirement:<id>`
+the task contributes to or verifies, then each open `finding-`, `check-`,
+`amendment-` or added obligation that no approved amendment replaces. Requirements
+held by other tasks appear only in the context. Obligations add to the general
+review and never narrow it: findings alone still decide APPROVED or
+CHANGES_REQUESTED. The review checkpoint's resume identity includes the
+obligations, so a review is never resumed against a different list.
+
+review-cli's completion gate requires exactly one `obligation_assessments` entry
+per obligation id (`{obligation_id, disposition: verified|unresolved|not_applicable,
+evidence}`), so an assessment missing from an otherwise approving completion is
+rejected inside the review. A review that stops first returns `INDETERMINATE` with
+`unanswered_obligations`.
+
+Pi's post-review gate still checks every required requirement after review:
+
+| Review outcome | Pi result |
+| --- | --- |
+| APPROVED, every required id `verified` with evidence (exact, or one unambiguous non-canonical spelling recorded in `requirementNormalisations`) | PASSED |
+| APPROVED but a required id unassessed, or INDETERMINATE with required ids in `unanswered_obligations` | BLOCKED `REQUIREMENTS_UNASSESSED` |
+| A required id assessed `unresolved` or `not_applicable` | BLOCKED `REQUIREMENT_UNRESOLVED`, quoting the reviewer's reason (up to 500 characters) |
+
+Both BLOCKED reasons name every affected id in the message and in `requirements`,
+with `requirementDetail: {unresolved, unassessed}`. `REQUIREMENTS_UNASSESSED` is
+not a source defect: retry verification only, with `{"operations":[]}` and
+`previousAttempt` set to that attempt. Operations are not re-applied, and checks
+are reused on the unchanged tree when `checkEnvironmentInputs` allows stage reuse.
+After a budget stop the retry must also raise the exhausted budget, or it stays
+RESOURCE_PAUSED. An empty-operations retry after this block is never held for
+DIAGNOSIS_REQUIRED.
+
+On such a retry Pi carries forward the requirement assessments the previous
+attempt's finished review verified, and leaves those ids out of `obligations`;
+the context is unchanged, so the new review still sees every requirement.
+Nothing carries unless the retry repeats the latest attempt of the same task and
+feature instance on the same tree, with unchanged requirement items and bindings,
+obligations (a status may only have moved to verified), amendments and check
+definitions, and that review finished and authenticates. Only `verified`
+assessments with evidence carry; the new review's own answer for an id always
+wins. The carried set is retained in the attempt's args as `reviewCarried`, each
+entry tagged `carried_from` with the review that made it. Requirement evidence
+re-derives it from the previous attempt and cites that review.
 
 ## Automatic post-review commit
 

@@ -70,6 +70,18 @@ test("an obligation whose status the previous review moved to verified does not 
   assert.match(carryForwardProblem(previous(), args({ deliveryContext: now }), source, "instance"), /does not authenticate/);
 });
 
+test("any other obligation status transition carries nothing", () => {
+  const verified = context({ obligations: [{ ...context().obligations[0], status: "independently_verified" }] });
+  const reopened = previous({ args: { ...previous().args, deliveryContext: verified } });
+  for (const [prior, status] of [[previous(), "proposed"], [reopened, "open"]]) {
+    const now = context({ obligations: [{ ...context().obligations[0], status }] });
+    assert.match(carryForwardProblem(prior, args({ deliveryContext: now }), source, "instance"),
+      /status changed other than to verified/, status);
+  }
+  // Unchanged stays eligible (and then needs an authentic result).
+  assert.match(carryForwardProblem(reopened, args({ deliveryContext: verified }), source, "instance"), /does not authenticate/);
+});
+
 test("carried requirements are not asked again, but stay in the context", () => {
   const carried = [{ obligation_id: "requirement:R1", disposition: "verified", evidence: "Inspected", carried_from: "review-one" }];
   const ids = (a) => reviewObligations(a).map((o) => o.id);

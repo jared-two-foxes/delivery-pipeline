@@ -27,6 +27,12 @@ import { authenticNormalized } from "./workflow.mjs";
 const text = (v) => typeof v === "string" && v.trim() && !v.includes("\0");
 const obligationScope = (context) =>
   (context?.obligations ?? []).map((o) => ({ id: o.id, text: o.text, source: o.source ?? null, path: o.path ?? null }));
+// Each obligation's status is unchanged, or moved to verified (by the previous attempt's own finished review).
+// Any other transition means the context differs from the one that review saw.
+const statusesMoveOnlyToVerified = (before, now) => (now?.obligations ?? []).every((o) => {
+  const prior = (before?.obligations ?? []).find((p) => p.id === o.id);
+  return prior && (o.status === prior.status || o.status === "independently_verified");
+});
 const sameChecks = (left, right) => {
   try {
     return equal(verificationChecks(left), verificationChecks(right));
@@ -56,6 +62,7 @@ export function carryForwardProblem(previous, args, source, instanceId) {
   if (!before || !now) return "no delivery context";
   if (!equal(requirementItems(before), requirementItems(now))) return "the requirement items or their bindings changed";
   if (!equal(obligationScope(before), obligationScope(now))) return "the obligations changed";
+  if (!statusesMoveOnlyToVerified(before, now)) return "an obligation's status changed other than to verified";
   if (!equal(before.amendments ?? [], now.amendments ?? [])) return "the amendments changed";
   if (!sameChecks(previous.args, args)) return "the check definitions changed";
   const c = previous.result?.conductor;

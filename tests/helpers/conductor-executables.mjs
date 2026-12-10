@@ -103,6 +103,17 @@ const obligation_assessments = obligations.filter(o => o.status !== 'independent
     .map(r => ({
     obligation_id: process.env.REVIEW_FIXTURE_REQUIREMENT_ID ?? r.id, disposition: process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION ?? 'verified',
     evidence: process.env.REVIEW_FIXTURE_REQUIREMENT_EVIDENCE ?? 'Independent fixture inspected the change against ' + r.id })));
+// Like review-cli's completion gate on review.request/v2 (SA-700): a completion that leaves an obligation id
+// without exactly one entry is rejected inside the review, and the model completes again with the missing
+// answers. The rejection is traced so tests can see the gate caught it before any result was returned.
+if (v2 && process.env.REVIEW_FIXTURE_V2_GATE && status !== 'INDETERMINATE') {
+  const missing = request.obligations.map(o => o.id).filter(id => !obligation_assessments.some(a => a.obligation_id === id));
+  if (missing.length) {
+    fs.appendFileSync('.git/trace', 'completion-rejected ' + missing.join(',') + '\\n');
+    for (const id of missing) obligation_assessments.push({ obligation_id: id, disposition: 'verified',
+      evidence: 'Answered after the completion gate rejected the first completion for ' + id });
+  }
+}
 if (process.env.REVIEW_FIXTURE_MALFORMED) { console.log('{invalid JSON'); process.exit(0); }
 if (process.env.REVIEW_FIXTURE_TAMPER) {
   const file = path.join(path.dirname(value('--request')), '0.receipt.json');

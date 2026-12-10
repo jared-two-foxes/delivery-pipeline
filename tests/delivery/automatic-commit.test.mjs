@@ -108,6 +108,7 @@ async function fixture(t, { requirements: featureRequirements = [{ id: "R1", tex
       "REVIEW_FIXTURE_OBLIGATIONS_ONLY",
       "REVIEW_FIXTURE_REVIEW_ID",
       "REVIEW_FIXTURE_REQUEST_LOG",
+      "REVIEW_FIXTURE_V2_GATE",
     ].map((k) => [k, process.env[k]]),
   );
   Object.assign(process.env, {
@@ -1802,3 +1803,79 @@ test(
     assert.equal(record.args.reviewCarried, undefined);
   },
 );
+
+// SA-701 expected behaviour 1.1-1.5, end to end through execute_and_review with fixture executables. Each case
+// starts from a fresh feature; the focused tests above cover the same paths in more detail.
+test("SA-701 matrix: requirement assessment outcomes 1.1-1.5 through execute_and_review", integration, async (t) => {
+  const deliver = async (st, env) => {
+    const f = await fixture(st);
+    Object.assign(process.env, env);
+    const result = await executeAndCheckpoint(f.args, f.context, { invokeConductor: f.finalCommand });
+    const trace = (await readFile(path.join(f.directory, ".git", "trace"), "utf8")).split("\n");
+    return { f, result, trace, record: await readEvidence(f.directory, result.evidence.reference) };
+  };
+  const committed = (f, result) => {
+    assert.equal(result.status, "PASSED", JSON.stringify(result));
+    assert.equal(result.stage, "COMMITTED");
+    assert.equal(result.evidence.attempt, 1, "no new attempt");
+    assert.equal(f.git("rev-list", "--count", f.base + "..HEAD"), "1");
+  };
+  const blockedNaming = async (f, result, reason) => {
+    assert.equal(result.status, "BLOCKED", JSON.stringify(result));
+    assert.equal(result.reason, reason, result.message);
+    assert.deepEqual(result.requirements, ["requirement:R1"]);
+    assert.match(result.message, /requirement:R1/);
+    assert.equal(f.git("rev-parse", "HEAD"), f.base, "nothing is committed");
+    assert.equal((await f.call("list")).feature.tasks.F.status, "in_progress");
+  };
+
+  for (const spelled of ["R1", " Requirement : r1 "])
+    await t.test("1.1 a recognisable non-canonical id (" + JSON.stringify(spelled) + ") counts, and the receipt records it", async (st) => {
+      const { f, result, record } = await deliver(st, { REVIEW_FIXTURE_REQUIREMENT_ID: spelled });
+      committed(f, result);
+      assert.deepEqual(record.requirementNormalisations, [{ requirement: "R1", canonical: "requirement:R1", assessed_as: spelled }]);
+      // Evidence still cites the exact canonical id.
+      const feature = (await f.call("list")).feature;
+      const artifact = (await f.call("artifact-get", { payload: { reference: feature.evidence[0].reference } })).artifact;
+      assert.equal(artifact.review.obligation_id, "requirement:R1");
+      assert.equal(artifact.review.assessed_as, spelled);
+    });
+
+  for (const spelled of ["R9", "requirement:R1-extra"])
+    await t.test("1.2 an id that matches no required id (" + spelled + ") is not assessed, never guessed", async (st) => {
+      const { f, result } = await deliver(st, { REVIEW_FIXTURE_REQUIREMENT_ID: spelled });
+      await blockedNaming(f, result, "REQUIREMENTS_UNASSESSED");
+    });
+
+  await t.test("1.3 an APPROVED v2 completion missing a required id is caught inside the review", async (st) => {
+    const { f, result, trace, record } = await deliver(st, {
+      REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS: "requirement:R1", REVIEW_FIXTURE_V2_GATE: "1" });
+    committed(f, result);
+    assert.ok(trace.includes("completion-rejected requirement:R1"), trace.join("|"));
+    assert.equal(trace.filter((l) => l === "review").length, 1, "one review, not a second attempt");
+    assert.equal(record.result.conductor.review.obligation_assessments
+      .filter((a) => a.obligation_id === "requirement:R1").length, 1);
+  });
+
+  await t.test("1.4 a review that still ends without the id is BLOCKED naming it, with a verification-only next", async (st) => {
+    for (const env of [
+      { REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS: "requirement:R1" },
+      { REVIEW_FIXTURE_STATUS: "INDETERMINATE", REVIEW_FIXTURE_REASON: "LIMIT_EXCEEDED", REVIEW_FIXTURE_UNANSWERED: "1" },
+    ]) {
+      const { f, result } = await deliver(st, env);
+      await blockedNaming(f, result, "REQUIREMENTS_UNASSESSED");
+      const envelope = failureEnvelope("execute_and_review", result);
+      assert.deepEqual(envelope.continuation, { previousAttempt: result.evidence.reference, input: '{"operations":[]}' });
+      for (const key of Object.keys(env)) delete process.env[key];
+      process.env.REVIEW_FIXTURE_STATUS = "APPROVED";
+    }
+  });
+
+  for (const disposition of ["unresolved", "not_applicable"])
+    await t.test("1.5 a requirement assessed " + disposition + " is a legitimate block quoting the reviewer", async (st) => {
+      const { f, result } = await deliver(st, { REVIEW_FIXTURE_REQUIREMENT_DISPOSITION: disposition,
+        REVIEW_FIXTURE_REQUIREMENT_EVIDENCE: "The greeting still lacks punctuation" });
+      await blockedNaming(f, result, "REQUIREMENT_UNRESOLVED");
+      assert.match(result.message, new RegExp("requirement:R1 \\[" + disposition + "\\]: \"The greeting still lacks punctuation\""));
+    });
+});

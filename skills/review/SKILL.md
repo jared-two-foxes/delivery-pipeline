@@ -5,8 +5,8 @@ description: >
   compares two repository states, exposes bounded read-only tools to a model,
   enforces completion gates (coverage, evidence-backed findings, requirements
   reference, severity validation), and returns a structured review verdict.
-  Covers invocation patterns, the review.request/v1 and review.result/v1
-  protocols, exit codes, provider routing, the read-only tool catalog,
+  Covers invocation patterns, the review.request/v1, review.request/v2
+  (context and obligations) and review.result/v1 protocols, exit codes, provider routing, the read-only tool catalog,
   completion gates, security boundaries, and guidance injection. Use when
   the agent needs to run a code review, construct or interpret a review
   request, interpret review results, or advise on review-cli flags and
@@ -56,7 +56,7 @@ Conductor for implementation verification, never standalone review instead.
 Load this skill when the agent needs to:
 
 - Run a code review against a repository diff or uncommitted changes
-- Construct a `review.request/v1` JSON payload or choose the right CLI flags
+- Construct a `review.request/v1` or `review.request/v2` JSON payload or choose the right CLI flags
 - Interpret a `ReviewResult` (status, reason, findings, usage, skills)
 - Understand exit codes from a review-cli invocation
 - Choose a model provider or configure budget limits for a review
@@ -135,6 +135,46 @@ join. For a `:working` review the checkpoint must be outside the repository or g
 | `head_ref` | string | yes | Git ref or special target (see below) |
 | `requirements` | string\|null | no | Path to a requirements file, or inline requirements text |
 
+## Request protocol (review.request/v2)
+
+A v2 request replaces `requirements` with the review `context` and a list of
+`obligations`: questions the review must answer, each with a stable id. Pi sends
+every **task** review (`execute_and_review`) as v2. The standalone
+`review_changes` tool and feature validation still send v1.
+
+```json
+{
+  "schema": "review.request/v2",
+  "repository_path": "/repo",
+  "base_ref": "0f2970d7fcd0e920a664fea290567e47e015598f",
+  "head_ref": ":working",
+  "context": "Rendered issue context: objective, criteria, design, requirements ...",
+  "obligations": [
+    {"id": "requirement:SA-701.1.4", "question": "Does this change satisfy the requirement (this task's roles: contribute, verify)? ..."},
+    {"id": "finding-1c2d3e", "question": "Is this obligation resolved by the change under review? ..."}
+  ]
+}
+```
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `schema` | string | yes | Exactly `"review.request/v2"` |
+| `repository_path`, `base_ref`, `head_ref` | string | yes | As in v1 |
+| `context` | string | yes | Non-empty review context, inline (not a file path) |
+| `obligations` | array | yes | `{id, question}` objects; may be empty |
+
+`requirements` is rejected in v2, and `context`/`obligations` are rejected in
+v1. Obligations add to the general review; they never narrow it, and they do
+not change how findings decide `APPROVED` or `CHANGES_REQUESTED`.
+
+In Pi's task reviews the obligations are, in order: each canonical
+`requirement:<id>` this task contributes to or verifies, then each open
+`finding-`, `check-`, `amendment-` or added obligation that no approved
+amendment replaces. Requirements held by other tasks stay in the context only.
+On a verification-only retry, requirements the previous review of the same
+tree and context already verified are carried forward and not asked again
+(see `src/tools/execute-and-review/docs/conductor-protocol.md`).
+
 ### Ref formats
 
 Refs are either standard git refs or special pseudo-refs:
@@ -202,6 +242,16 @@ produce exit code 2 (`invalid-request`) with an `AgentError` JSON on stdout:
 | `findings` | array | List of findings (may be empty on indeterminate) |
 | `usage` | object | Token counts and estimated cost |
 | `skills` | array | Skills resolved for this review (may be empty) |
+| `obligation_assessments` | array | v2 (and v1 requirements listing obligations): `{obligation_id, disposition, evidence}` per obligation |
+| `unanswered_obligations` | array | v2 only, on a review that stopped early (`INDETERMINATE`): obligation ids it had not answered |
+
+An assessment's `disposition` is `verified`, `unresolved` or `not_applicable`,
+and `evidence` is concrete evidence from the inspected change. Pi counts a
+required `requirement:<id>` only when it is `verified` with evidence; the id
+must be copied verbatim. Pi also accepts a recognisable non-canonical spelling
+(missing `requirement:` prefix, letter case, surrounding whitespace) when it
+matches exactly one required id, and records that normalisation in the
+receipt. It never guesses an id that matches none or several.
 
 ### Status values
 
@@ -303,6 +353,29 @@ gate fails, the completion is rejected with remediable feedback to the model
 | 4. Evidence-backed findings | Finding `path` values must correspond to inspected paths |
 | 5. Valid severity | Every finding's `severity` must be `high`, `medium`, or `low` |
 | 6. No absence from truncated search | If any `search_text` call was truncated, findings cannot claim something "does not exist" or "not found" |
+
+On `review.request/v2` a further gate checks the obligations: every obligation
+id needs exactly one `obligation_assessments` entry, with the id copied
+verbatim, a valid disposition and non-empty evidence, and no ids outside the
+list. A completion that fails it is rejected with the offending ids, so a
+missing assessment is caught inside the review rather than after it. If the
+review stops before it is answered (a turn, tool-call, wall-clock or cost
+limit), the result is `INDETERMINATE` with `unanswered_obligations`.
+
+### How Pi reports requirement outcomes
+
+After review, Pi's task gate still checks every required requirement (defence
+in depth) and reports a specific BLOCKED reason:
+
+| Reason | When | Recovery |
+|--------|------|----------|
+| `REQUIREMENTS_UNASSESSED` | An `APPROVED` review left required ids without an assessment, or an `INDETERMINATE` v2 review lists them in `unanswered_obligations` | Verification-only retry: `{"operations":[]}` with `previousAttempt` = that attempt. After a budget stop, also raise the exhausted budget (`reviewMaxTurns`/`reviewMaxToolCalls` for LIMIT_EXCEEDED, `reviewWallClockBudgetSecs`/`reviewMaxCostUsd` for BUDGET_EXHAUSTED) |
+| `REQUIREMENT_UNRESOLVED` | A required id was assessed `unresolved` or `not_applicable` | Fix what the quoted reason describes, or correct the requirement mapping through the issue design |
+
+Both name every affected `requirement:<id>` in the message and in the
+result's `requirements` list (`requirementDetail` splits them into
+`unresolved` and `unassessed`). Neither re-applies operations, and checks are
+reused on an unchanged tree when the stage-reuse rules allow.
 
 Gate 4 (evidence-backed) applies even in relaxed mode — findings on
 uninspected paths are always rejected.
