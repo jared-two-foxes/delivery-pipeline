@@ -72,8 +72,8 @@ Pi's post-review gate still checks every required requirement after review:
 | Review outcome | Pi result |
 | --- | --- |
 | APPROVED, every required id `verified` with evidence (exact, or one unambiguous non-canonical spelling recorded in `requirementNormalisations`) | PASSED |
-| APPROVED but a required id unassessed, or INDETERMINATE with required ids in `unanswered_obligations` | BLOCKED `REQUIREMENTS_UNASSESSED` |
-| A required id assessed `unresolved` or `not_applicable` | BLOCKED `REQUIREMENT_UNRESOLVED`, quoting the reviewer's reason (up to 500 characters) |
+| APPROVED but a required id unassessed; INDETERMINATE on a budget stop (LIMIT_EXCEEDED, BUDGET_EXHAUSTED, CANCELLED) with a required id not verified, listed in `unanswered_obligations` or not; or any other INDETERMINATE with required ids in `unanswered_obligations` | BLOCKED `REQUIREMENTS_UNASSESSED` |
+| A required id assessed `unresolved` or `not_applicable`, by an APPROVED review or one that stopped on its budget | BLOCKED `REQUIREMENT_UNRESOLVED`, quoting the reviewer's reason (up to 500 characters) |
 
 Both BLOCKED reasons name every affected id in the message and in `requirements`,
 with `requirementDetail: {unresolved, unassessed}`. `REQUIREMENTS_UNASSESSED` is
@@ -85,12 +85,14 @@ RESOURCE_PAUSED. An empty-operations retry after this block is never held for
 DIAGNOSIS_REQUIRED.
 
 On such a retry Pi carries forward the requirement assessments the previous
-attempt's finished review verified, and leaves those ids out of `obligations`;
+attempt's review verified, and leaves those ids out of `obligations`;
 the context is unchanged, so the new review still sees every requirement.
 Nothing carries unless the retry repeats the latest attempt of the same task and
 feature instance on the same tree, with unchanged requirement items and bindings,
 obligations (a status may only have moved to verified), amendments and check
-definitions, and that review finished and authenticates. Only `verified`
+definitions, and that review finished, or stopped on its own budget (its answers so far
+are real; a provider or network failure carries nothing), and authenticates. A stopped
+review never authorizes a commit itself: only the retry's APPROVED review does. Only `verified`
 assessments with evidence carry; the new review's own answer for an id always
 wins. The carried set is retained in the attempt's args as `reviewCarried`, each
 entry tagged `carried_from` with the review that made it and, when that review

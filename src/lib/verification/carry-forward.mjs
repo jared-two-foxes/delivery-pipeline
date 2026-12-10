@@ -10,8 +10,9 @@
 //  - this attempt applies no operations and continues `previousAttempt`, which the adapter has already
 //    established is the latest attempt of this task, on this feature instance, with an after-tree equal to
 //    the current source;
-//  - the previous attempt's Conductor result re-derives from its own retained outputs and its review
-//    finished (REVIEW_COMPLETED), so its assessments are a completed review's answers;
+//  - the previous attempt's Conductor result re-derives from its own retained outputs and its review either
+//    finished (REVIEW_COMPLETED) or stopped on its own budget (REVIEW_BUDGET_STOPS), so its assessments are
+//    answers that review actually gave (a provider or network failure carries nothing);
 //  - the requirement items (text, roles and bindings), the obligations (by id, text, source and path; their
 //    status may only have moved to verified by that same review), the amendments and the check definitions
 //    are all unchanged.
@@ -27,6 +28,12 @@ import { verificationChecks } from "./checks.mjs";
 import { authenticNormalized } from "./workflow.mjs";
 
 const text = (v) => typeof v === "string" && v.trim() && !v.includes("\0");
+/**
+ * Reasons an INDETERMINATE review stops on its own budget (turns or tool calls, wall clock or cost, cancellation)
+ * rather than a provider or network failure. Such a review's answers so far are genuine: they are judged by the
+ * post-review gate and may carry forward, though the stopped review itself never authorizes a commit.
+ */
+export const REVIEW_BUDGET_STOPS = ["LIMIT_EXCEEDED", "BUDGET_EXHAUSTED", "CANCELLED"];
 const obligationScope = (context) =>
   (context?.obligations ?? []).map((o) => ({ id: o.id, text: o.text, source: o.source ?? null, path: o.path ?? null }));
 // Each obligation's status is unchanged, or moved to verified (by the previous attempt's own finished review).
@@ -69,8 +76,10 @@ export function carryForwardProblem(previous, args, source, instanceId) {
   if (!sameChecks(previous.args, args)) return "the check definitions changed";
   const c = previous.result?.conductor;
   const review = c?.review;
-  if (!review || review.reason !== "REVIEW_COMPLETED" || !text(review.review_id))
-    return "the previous review did not finish";
+  const answered = review?.reason === "REVIEW_COMPLETED" ||
+    (review?.status === "INDETERMINATE" && REVIEW_BUDGET_STOPS.includes(review.reason));
+  if (!review || !answered || !text(review.review_id))
+    return "the previous review neither finished nor stopped on its budget";
   if (!authenticNormalized(c)) return "the previous Conductor result does not authenticate";
   return null;
 }
@@ -123,8 +132,11 @@ export function effectiveReview(review, args) {
  * wrapped the reviewed result in `actualResult`, the review inside it, however deeply wrapped.
  */
 export function reviewedConductorReview(result) {
-  for (let r = result, depth = 0; r && depth < 8; r = r.actualResult, depth++)
+  // Follow every wrapper; a result that wraps itself (a cycle) ends the walk instead of looping.
+  for (let r = result, seen = new Set(); r && typeof r === "object" && !seen.has(r); r = r.actualResult) {
     if (r.conductor?.review) return r.conductor.review;
+    seen.add(r);
+  }
   return undefined;
 }
 

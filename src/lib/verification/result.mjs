@@ -8,7 +8,7 @@ import {
 } from "./requirements.mjs";
 import { verificationChecks } from "./checks.mjs";
 import { authenticNormalized } from "./workflow.mjs";
-import { effectiveReview } from "./carry-forward.mjs";
+import { effectiveReview, REVIEW_BUDGET_STOPS } from "./carry-forward.mjs";
 
 // The first unmet precondition of a verified result, as text a person can act on, or null when none is unmet.
 // Structural success is necessary, never proof that meaningful tests ran. Pi
@@ -37,34 +37,57 @@ const quote = (text) => {
 };
 
 /**
- * The requirement-specific block a task review leaves, or null. Only required `requirement:` ids count:
- * - REQUIREMENTS_UNASSESSED: an APPROVED review (after id resolution) or a review.request/v2 INDETERMINATE
- *   review (`unanswered_obligations`) left these ids without an assessment. Nothing in the source is wrong;
- *   a verification-only retry answers them.
- * - REQUIREMENT_UNRESOLVED: an APPROVED review assessed one of them `unresolved` or `not_applicable`; the
- *   message quotes the reviewer's own reason. When others are also unassessed, this reason wins (a
- *   verification-only retry cannot settle it), and the message and `unassessed` still name them.
+ * The requirement-specific block a task review leaves, or null. Only required `requirement:` ids count, and
+ * assessments carried forward into a verification-only retry count as the retry's own (see carry-forward.mjs):
+ * - REQUIREMENTS_UNASSESSED: an APPROVED review (after id resolution) or an INDETERMINATE review left these ids
+ *   without an assessment. Nothing in the source is wrong; a verification-only retry answers them.
+ * - REQUIREMENT_UNRESOLVED: the review assessed one of them `unresolved` or `not_applicable`; the message
+ *   quotes the reviewer's own reason. When others are also unassessed, this reason wins (a verification-only
+ *   retry cannot settle it), and the message and `unassessed` still name them.
+ * An INDETERMINATE review that stopped on a budget (REVIEW_BUDGET_STOPS) is judged on the answers it did give: every
+ * required id it did not verify is named, whether or not `unanswered_obligations` lists it, and the budget to raise
+ * is named too. Any other stop (a provider or network failure) names only the ids its `unanswered_obligations` lists,
+ * and otherwise keeps its own classification.
  * Returns `{reason, ids, unresolved, unassessed, message}`: `ids` is every affected canonical `requirement:<id>`,
  * `unresolved` and `unassessed` split them by kind.
  */
 export function requirementBlock(review, args) {
   const items = requiredRequirements(args?.deliveryContext);
   if (!items.length || !review) return null;
+  review = effectiveReview(review, args);
+  const reserved = reservedAssessmentIds(args?.deliveryContext);
   if (review.status === "INDETERMINATE") {
     const unanswered = new Set(Array.isArray(review.unanswered_obligations) ? review.unanswered_obligations : []);
-    const ids = items.filter((i) => unanswered.has(i.id)).map((i) => i.id);
-    return ids.length ? {
+    const budgetStop = REVIEW_BUDGET_STOPS.includes(review.reason);
+    const open = budgetStop ? unverifiedRequirements(items, review, reserved) : [];
+    const negative = open.filter((r) => r.assessed === "unresolved" || r.assessed === "not_applicable");
+    const unresolved = negative.map((r) => r.id);
+    const unassessed = items.map((i) => i.id)
+      .filter((id) => !unresolved.includes(id) && (unanswered.has(id) || open.some((r) => r.id === id)));
+    const ids = items.map((i) => i.id).filter((id) => unresolved.includes(id) || unassessed.includes(id));
+    if (!ids.length) return null;
+    const stopped = " before the independent review stopped (" + review.reason + ")";
+    const budget = EXHAUSTED_BUDGET[review.reason] ? ", with a raised " + EXHAUSTED_BUDGET[review.reason] : "";
+    if (!unresolved.length) return {
       reason: "REQUIREMENTS_UNASSESSED",
       ids,
       unresolved: [],
-      unassessed: ids,
-      message: ids.length + " required requirement(s) not assessed before the independent review stopped (" +
-        review.reason + "): " + ids.join(", ") + ". The source is unchanged by this; a verification-only retry " +
-        "asks for them again" + (EXHAUSTED_BUDGET[review.reason] ? ", with a raised " + EXHAUSTED_BUDGET[review.reason] : ""),
-    } : null;
+      unassessed,
+      message: ids.length + " required requirement(s) not assessed" + stopped + ": " + ids.join(", ") +
+        ". The source is unchanged by this; a verification-only retry asks for them again" + budget,
+    };
+    const { byId } = resolveRequirementAssessments(items, review, reserved);
+    return {
+      reason: "REQUIREMENT_UNRESOLVED",
+      ids,
+      unresolved,
+      unassessed,
+      message: negative.length + " required requirement(s) assessed as not met" + stopped + ": " +
+        negative.map((r) => r.id + " [" + r.assessed + "]: " + quote(byId.get(r.id)?.assessment?.evidence)).join("; ") +
+        (unassessed.length ? ". Also not assessed: " + unassessed.join(", ") + "; a later review asks for them again" + budget : ""),
+    };
   }
   if (review.status !== "APPROVED") return null;
-  const reserved = reservedAssessmentIds(args?.deliveryContext);
   const open = unverifiedRequirements(items, review, reserved);
   if (!open.length) return null;
   const legitimate = open.filter((r) => r.assessed === "unresolved" || r.assessed === "not_applicable");

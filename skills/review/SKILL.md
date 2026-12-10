@@ -376,8 +376,8 @@ in depth) and reports a specific BLOCKED reason:
 
 | Reason | When | Recovery |
 |--------|------|----------|
-| `REQUIREMENTS_UNASSESSED` | An `APPROVED` review left required ids without an assessment, or an `INDETERMINATE` v2 review lists them in `unanswered_obligations` | Verification-only retry: `{"operations":[]}` with `previousAttempt` = that attempt. After a budget stop, also raise the exhausted budget (`reviewMaxTurns`/`reviewMaxToolCalls` for LIMIT_EXCEEDED, `reviewWallClockBudgetSecs`/`reviewMaxCostUsd` for BUDGET_EXHAUSTED) |
-| `REQUIREMENT_UNRESOLVED` | A required id was assessed `unresolved` or `not_applicable` | Fix what the quoted reason describes, or correct the requirement mapping through the issue design |
+| `REQUIREMENTS_UNASSESSED` | An `APPROVED` review left required ids without an assessment; an `INDETERMINATE` review that stopped on its budget (LIMIT_EXCEEDED, BUDGET_EXHAUSTED, CANCELLED) did not verify them, whether or not `unanswered_obligations` lists them; or any other stopped review lists them there | Verification-only retry: `{"operations":[]}` with `previousAttempt` = that attempt. After a budget stop, also raise the exhausted budget (`reviewMaxTurns`/`reviewMaxToolCalls` for LIMIT_EXCEEDED, `reviewWallClockBudgetSecs`/`reviewMaxCostUsd` for BUDGET_EXHAUSTED) |
+| `REQUIREMENT_UNRESOLVED` | A required id was assessed `unresolved` or `not_applicable`, including by a review that then stopped on its budget (the message also names the ids it did not reach) | Fix what the quoted reason describes, or correct the requirement mapping through the issue design |
 
 Both name every affected `requirement:<id>` in the message and in the
 result's `requirements` list (`requirementDetail` splits them into

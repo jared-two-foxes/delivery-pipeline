@@ -56,8 +56,12 @@ test("nothing carries unless the retry re-reviews exactly what the previous revi
       previous(), "obligations changed"],
     [args({ deliveryContext: context({ amendments: [{ ids: ["requirement:R2"] }] }) }), previous(), "amendments changed"],
     [args({ checks: [{ name: "targeted", command: ["node", "--test", "y.test.mjs"] }] }), previous(), "check definitions changed"],
-    [args(), previous({ result: { conductor: { review: review([], { status: "INDETERMINATE", reason: "LIMIT_EXCEEDED" }) } } }),
-      "did not finish"],
+    // A review that stopped on a provider failure gave no answers worth keeping.
+    [args(), previous({ result: { conductor: { review: review([assess("requirement:R1")],
+      { status: "INDETERMINATE", reason: "AUTHENTICATION_FAILURE" }) } } }), "neither finished nor stopped on its budget"],
+    // One that stopped on its budget is eligible (its answers so far are real), but must still authenticate.
+    [args(), previous({ result: { conductor: { review: review([assess("requirement:R1")],
+      { status: "INDETERMINATE", reason: "LIMIT_EXCEEDED" }) } } }), "does not authenticate"],
     // A plausible-looking but unauthenticated Conductor result never carries.
     [args(), previous(), "does not authenticate"],
   ];
@@ -145,4 +149,40 @@ test("receipt normalisations are read from the reviewed result, however a later 
     assert.deepEqual(attemptNormalisations(args(), wrapped), expected, wrapped.reason);
   }
   assert.deepEqual(attemptNormalisations(args(), { status: "BLOCKED", reason: "HEAD_CHANGED" }), []);
+  // Any depth of wrapping, and a wrapper cycle ends the walk rather than looping.
+  let deep = reviewed;
+  for (let i = 0; i < 20; i++) deep = { status: "BLOCKED", reason: "HEAD_CHANGED", actualResult: deep };
+  assert.deepEqual(attemptNormalisations(args(), deep), expected);
+  const cycle = { status: "BLOCKED", reason: "HEAD_CHANGED" };
+  cycle.actualResult = cycle;
+  assert.equal(reviewedConductorReview(cycle), undefined);
+});
+
+test("a budget-stopped review is judged on the answers it gave, with or without an unanswered list", () => {
+  const stopped = (assessments, extra = {}) =>
+    review(assessments, { status: "INDETERMINATE", reason: "LIMIT_EXCEEDED", ...extra });
+  // R1 explicitly unresolved, R2 missing, and no unanswered_obligations list at all.
+  const partial = requirementBlock(stopped([assess("requirement:R1", "unresolved", "R1 still prints the old text")]), args());
+  assert.equal(partial.reason, "REQUIREMENT_UNRESOLVED");
+  assert.deepEqual(partial.ids, ["requirement:R1", "requirement:R2"]);
+  assert.deepEqual([partial.unresolved, partial.unassessed], [["requirement:R1"], ["requirement:R2"]]);
+  assert.match(partial.message, /requirement:R1 \[unresolved\]: "R1 still prints the old text"/);
+  assert.match(partial.message, /stopped \(LIMIT_EXCEEDED\)/);
+  assert.match(partial.message, /Also not assessed: requirement:R2.*with a raised reviewMaxTurns or reviewMaxToolCalls$/);
+  // An empty unanswered list no longer hides the missing ids.
+  for (const extra of [{}, { unanswered_obligations: [] }]) {
+    const missing = requirementBlock(stopped([assess("requirement:R1")], extra), args());
+    assert.equal(missing.reason, "REQUIREMENTS_UNASSESSED", JSON.stringify(extra));
+    assert.deepEqual(missing.ids, ["requirement:R2"]);
+    assert.match(missing.message, /with a raised reviewMaxTurns or reviewMaxToolCalls$/);
+  }
+  // A carried verification counts: only what is still open is named.
+  const carried = [{ obligation_id: "requirement:R1", disposition: "verified", evidence: "Inspected", carried_from: "review-one" }];
+  assert.deepEqual(requirementBlock(stopped([]), args({ reviewCarried: carried })).ids, ["requirement:R2"]);
+  // Everything verified before the stop: the stop keeps its own classification.
+  assert.equal(requirementBlock(stopped([assess("requirement:R1"), assess("requirement:R2")]), args()), null);
+  // A provider failure is not judged on missing answers; only an unanswered list it returns names ids.
+  const provider = (extra) => review([], { status: "INDETERMINATE", reason: "AUTHENTICATION_FAILURE", ...extra });
+  assert.equal(requirementBlock(provider({}), args()), null);
+  assert.deepEqual(requirementBlock(provider({ unanswered_obligations: ["requirement:R2"] }), args()).ids, ["requirement:R2"]);
 });

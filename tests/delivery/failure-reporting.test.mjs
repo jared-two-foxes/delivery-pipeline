@@ -328,9 +328,14 @@ test("SA-701.1.4 an INDETERMINATE v2 review with unanswered required ids is REQU
     unanswered_obligations: ["requirement:R1"] }, requirementArgs);
   assert.match(cancelled.message, /\(CANCELLED\): requirement:R1\b.*with a raised review budget setting/);
   assert.match(unassessedNext, /A CANCELLED review pauses the same way: revise a review budget setting/);
-  // Only finding-/check- obligations unanswered, or no list at all: the stop keeps its own classification.
+  // A budget stop is judged on the answers it gave: required ids it never answered are named even when its
+  // unanswered list names only finding-/check- obligations, or is missing.
   for (const unanswered of [["finding-1", "check-x"], undefined])
-    assert.equal(requirementBlock({ status: "INDETERMINATE", reason: "LIMIT_EXCEEDED", unanswered_obligations: unanswered }, requirementArgs), null);
+    assert.deepEqual(requirementBlock({ status: "INDETERMINATE", reason: "LIMIT_EXCEEDED", unanswered_obligations: unanswered },
+      requirementArgs)?.ids, ["requirement:R1", "requirement:R2"]);
+  // A provider failure is not: without required ids in its list it keeps its own classification.
+  for (const unanswered of [["finding-1", "check-x"], undefined])
+    assert.equal(requirementBlock({ status: "INDETERMINATE", reason: "NETWORK_FAILURE", unanswered_obligations: unanswered }, requirementArgs), null);
 });
 
 test("SA-701.1.5 unresolved and not_applicable are REQUIREMENT_UNRESOLVED quoting the reviewer's bounded reason", () => {

@@ -1775,6 +1775,46 @@ test(
 );
 
 test(
+  "a review that stops on its turn limit keeps what it verified: the retry asks only for the rest",
+  integration,
+  async (t) => {
+    const f = await fixture(t, twoRequirements);
+    const log = path.join(f.directory, ".git", "review-requests");
+    process.env.REVIEW_FIXTURE_REQUEST_LOG = log;
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-one";
+    // The reviewer verified R1, then ran out of turns before answering R2, and returned no unanswered list.
+    process.env.REVIEW_FIXTURE_STATUS = "INDETERMINATE";
+    process.env.REVIEW_FIXTURE_REASON = "LIMIT_EXCEEDED";
+    process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS = "requirement:R2";
+    const first = await executeAndCheckpoint(f.args, f.context, { invokeConductor: f.finalCommand });
+    assert.equal(first.status, "BLOCKED", JSON.stringify(first));
+    assert.equal(first.reason, "REQUIREMENTS_UNASSESSED", first.message);
+    assert.deepEqual(first.requirements, ["requirement:R2"]);
+    assert.match(first.message, /stopped \(LIMIT_EXCEEDED\): requirement:R2\..*with a raised reviewMaxTurns or reviewMaxToolCalls$/);
+    delete process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS;
+    process.env.REVIEW_FIXTURE_STATUS = "APPROVED";
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-two";
+    process.env.REVIEW_FIXTURE_OBLIGATIONS_ONLY = "1";
+    // The verification-only retry, with the raised budget the stop calls for.
+    const delivered = await executeAndCheckpoint({ previousAttempt: first.evidence.reference, input: '{"operations":[]}',
+      reviewMaxTurns: 21 }, f.context, { invokeConductor: f.finalCommand });
+    assert.equal(delivered.status, "PASSED", JSON.stringify(delivered));
+    assert.equal(delivered.stage, "COMMITTED");
+    const [, second] = await requestLog(log);
+    assert.deepEqual(second.obligations.filter((o) => o.id.startsWith("requirement:")).map((o) => o.id), ["requirement:R2"],
+      "only the requirement the stopped review did not verify is asked again");
+    const record = await readEvidence(f.directory, delivered.evidence.reference);
+    assert.deepEqual(record.args.reviewCarried.map(({ obligation_id, carried_from }) => ({ obligation_id, carried_from })),
+      [{ obligation_id: "requirement:R1", carried_from: "review-one" }]);
+    // The stopped review never authorized a commit: only the retry's approved review did.
+    const feature = (await f.call("list")).feature;
+    assert.equal(feature.tasks.F.status, "completed");
+    for (const e of feature.evidence)
+      assert.equal((await f.call("artifact-get", { payload: { reference: e.reference } })).artifact.receipt, delivered.evidence.reference);
+  },
+);
+
+test(
   "a second verification-only retry keeps what the first carried, citing the review that verified it",
   integration,
   async (t) => {
