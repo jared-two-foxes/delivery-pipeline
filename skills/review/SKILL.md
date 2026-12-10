@@ -197,10 +197,14 @@ and `--head-ref` must not be supplied.
 The request is validated before the agent loop starts. Validation failures
 produce exit code 2 (`invalid-request`) with an `AgentError` JSON on stdout:
 
-- Schema version must be `review.request/v1`
+- Schema version must be `review.request/v1` or `review.request/v2`
 - `repository_path` must exist
 - `base_ref` and `head_ref` must not be empty
-- `requirements` if provided must not be empty string
+- v1: `requirements` if provided must not be empty string; `context` and
+  `obligations` are rejected
+- v2: `context` must be a non-empty string and `obligations` an array of
+  `{id, question}` objects with unique, non-empty ids and non-empty questions
+  (the array may be empty); `requirements` is rejected
 
 ## Result protocol (review.result/v1)
 
