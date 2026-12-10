@@ -1,5 +1,5 @@
 import { hash } from "../delivery-state/context-digest.mjs";
-import { requiredRequirements } from "./requirements.mjs";
+import { ownedFeatureItems, requiredRequirements } from "./requirements.mjs";
 const text = v => typeof v === "string" && v.trim() && !v.includes("\0");
 export function findingObligations(records) {
   const found = new Map();
@@ -94,7 +94,8 @@ export function obligationsVerified(args, review) {
 
 /**
  * The enforced items of a task review, as `review.request/v2` obligations `[{id, question}]`: every canonical
- * `requirement:` id this task contributes to or verifies, then every open dynamic obligation (`finding-`,
+ * `requirement:` id this task contributes to or verifies, then every feature objective/constraint item this task
+ * owns (SA-702; inherited and deferred items stay context), then every open dynamic obligation (`finding-`,
  * `check-`, `amendment-` and added ones) that no approved amendment replaces. Requirements held by other
  * tasks stay context only, and so do requirements carried forward from a previous review (`args.reviewCarried`,
  * see carry-forward.mjs). The order is deterministic, so retained requests re-derive exactly.
@@ -110,9 +111,14 @@ export function reviewObligations(args) {
     question: "Does this change satisfy the requirement (this task's roles: " + [...r.roles].sort().join(", ") +
       ")? " + r.text,
   }));
+  const feature = ownedFeatureItems(context).map((i) => ({
+    id: i.id,
+    question: "Does the integrated change satisfy this feature " +
+      (i.id.startsWith("feature_objective-") ? "objective" : "constraint") + " (owned by this issue)? " + i.text,
+  }));
   const open = (context.obligations ?? [])
     .filter((o) => o.status !== "independently_verified" &&
       !(context.amendments ?? []).some((a) => a.ids.includes(o.id)))
     .map((o) => ({ id: o.id, question: "Is this obligation resolved by the change under review? " + o.text }));
-  return [...requirements, ...open];
+  return [...requirements, ...feature, ...open];
 }

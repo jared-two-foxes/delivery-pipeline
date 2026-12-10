@@ -357,6 +357,15 @@ export function updateContext(
 export const CONTEXT_JSON_PREFIX = "\n\nVersioned issue context (original obligations above remain mandatory):\n";
 export const CONTEXT_JSON_SUFFIX = "\nOriginal text remains retained. Apply only the concrete deltas authorized in approvedAmendments; independently verify replacement behavior and all remaining obligations.";
 
+// How a review treats each contract item's role (SA-702). Emitted only for contexts whose items carry roles.
+export const ROLE_INSTRUCTION =
+  "\nEach item in `contractItems` has a `role` for this issue. Block only on what this issue owns: assess every " +
+  "obligation in the request (owned requirements, owned feature objective/constraint items and open findings). " +
+  "`inherited` items are feature constraints another issue (`owners`) delivers: this change must not break them, and " +
+  "a change that contradicts one is reported as an ordinary blocking finding naming the constraint. `deferred` items, " +
+  "and any work a named sibling issue owns, are not findings and need no response: their absence from this change is " +
+  "expected, never `unresolved`; mention them at most in a non-blocking informational note.";
+
 export function renderContext(c) {
   return (
     c.original +
@@ -393,7 +402,8 @@ export function renderContext(c) {
     (deferredRequirements(c).length
       ? "\nRequirements in `deferredRequirements` are assigned to other tasks: they are context only, this task neither " +
         "satisfies nor waives them."
-      : "")
+      : "") +
+    (c.contractItems?.some((i) => i.role) ? ROLE_INSTRUCTION : "")
   );
 }
 

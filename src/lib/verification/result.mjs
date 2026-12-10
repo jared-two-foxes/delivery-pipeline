@@ -5,6 +5,7 @@ import {
   describeUnverifiedRequirements,
   resolveRequirementAssessments,
   reservedAssessmentIds,
+  unverifiedFeatureItems,
 } from "./requirements.mjs";
 import { verificationChecks } from "./checks.mjs";
 import { authenticNormalized } from "./workflow.mjs";
@@ -149,6 +150,13 @@ export function verificationOutcome(result, args, { noDelta = false } = {}) {
   const review = effectiveReview(c.review, args);
   const block = requirementBlock(review, args);
   if (block) return block;
+  // Feature objective/constraint items this task owns (SA-702) need a verified assessment even without a source
+  // delta: a parent or root checkpoint is the integrated verification of what it owns. Inherited and deferred
+  // items are never required here.
+  const feature = unverifiedFeatureItems(args?.deliveryContext, review);
+  if (feature.length)
+    return generic(feature.length + " owned feature objective/constraint obligation(s) not verified by this review " +
+      "(each needs a `verified` assessment with evidence): " + feature.map((o) => o.id + " [" + o.assessed + "]").join(", "));
   if (!noDelta) {
     const open = unverifiedObligations(args ?? {}, review, { deferNotApplicable: true });
     if (open.length)
