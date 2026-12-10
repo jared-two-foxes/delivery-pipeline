@@ -86,15 +86,22 @@ DIAGNOSIS_REQUIRED.
 
 On such a retry Pi carries forward the requirement assessments the previous
 attempt's review verified, and leaves those ids out of `obligations`;
-the context is unchanged, so the new review still sees every requirement.
+the context is unchanged, so the new review still sees every requirement, and
+it names the carried ids and tells the reviewer not to answer them (the
+completion gate rejects any id outside `obligations`).
 Nothing carries unless the retry repeats the latest attempt of the same task and
-feature instance on the same tree, with unchanged requirement items and bindings,
+feature instance on the same tree, whose review boundary (the snapshot that review
+examined) is that tree too, so answers about a tree that changed during review never
+carry, with unchanged requirement items and bindings,
 obligations (a status may only have moved to verified), amendments and check
 definitions, and that review finished, or stopped on its own budget (its answers so far
 are real; a provider or network failure carries nothing), and authenticates. A stopped
 review never authorizes a commit itself: only the retry's APPROVED review does. Only `verified`
 assessments with evidence carry; the new review's own answer for an id always
-wins. The carried set is retained in the attempt's args as `reviewCarried`, each
+wins, even one the gate cannot resolve (competing answers under spellings of
+that id keep the carried answer out). A retry that resumes the previous review
+(`reviewResume`) keeps exactly that attempt's carried set, so the request and its
+resume identity are unchanged. The carried set is retained in the attempt's args as `reviewCarried`, each
 entry tagged `carried_from` with the review that made it and, when that review
 used a non-canonical spelling, `assessed_as` with that spelling. Requirement evidence
 re-derives it from the previous attempt and cites that review (with `assessed_as`),

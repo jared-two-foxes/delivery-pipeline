@@ -10,6 +10,8 @@
 //  - this attempt applies no operations and continues `previousAttempt`, which the adapter has already
 //    established is the latest attempt of this task, on this feature instance, with an after-tree equal to
 //    the current source;
+//  - the previous attempt's review boundary (the snapshot its review examined) is that same after-tree, so
+//    answers given about a tree that changed during review never carry onto the changed tree;
 //  - the previous attempt's Conductor result re-derives from its own retained outputs and its review either
 //    finished (REVIEW_COMPLETED) or stopped on its own budget (REVIEW_BUDGET_STOPS), so its assessments are
 //    answers that review actually gave (a provider or network failure carries nothing);
@@ -23,6 +25,7 @@
 import { isDeepStrictEqual as equal } from "node:util";
 import {
   requiredRequirements, requirementItems, resolveRequirementAssessments, reservedAssessmentIds, requirementNormalisations,
+  requirementMatchKey,
 } from "./requirements.mjs";
 import { verificationChecks } from "./checks.mjs";
 import { authenticNormalized } from "./workflow.mjs";
@@ -67,6 +70,12 @@ export function carryForwardProblem(previous, args, source, instanceId) {
   if ((previous.featureInstanceId ?? null) !== (instanceId ?? null)) return "the previous attempt belongs to another feature instance";
   if (!equal(previous.task, args.task)) return "the previous attempt is another task";
   if (!equal(previous.after, source)) return "the source differs from the previous attempt's after-tree";
+  // The review boundary is what the previous review actually examined. Only a PASSED result is blocked when it
+  // differs (REVIEW_SNAPSHOT_CHANGED), so a stopped or unassessed review may have answered about another tree.
+  const seen = previous.reviewSnapshot;
+  if (!seen || seen.bookkeepingVisible || seen.head !== previous.before?.head || seen.head !== previous.after?.head ||
+      seen.tree !== previous.after?.tree || seen.digest !== previous.after?.digest)
+    return "the previous review did not examine the previous attempt's after-tree";
   const before = previous.args?.deliveryContext, now = args.deliveryContext;
   if (!before || !now) return "no delivery context";
   if (!equal(requirementItems(before), requirementItems(now))) return "the requirement items or their bindings changed";
@@ -113,18 +122,43 @@ export function carriedAssessments(previous, args, source, instanceId) {
 
 /**
  * The review as the gate and requirement evidence see it: the current review's assessments, then each carried
- * assessment for an id the current review did not assess at all. The current review always wins, so a carried
- * `verified` never overrides what this review said, and nothing is ever upgraded.
+ * assessment for an id the current review did not claim at all. The current review always wins, so a carried
+ * `verified` never overrides what this review said, and nothing is ever upgraded. A claim counts even when the
+ * gate cannot resolve it: any answer under a recognisable spelling of the id (two competing `R1` and `r1`
+ * answers included) keeps the carried answer out. An exact answer to another required id, or to one of the other
+ * obligations the review was asked (reservedAssessmentIds), is that item's own answer and never counts as a claim.
  */
 export function effectiveReview(review, args) {
   const carried = args?.reviewCarried ?? [];
   if (!review || !carried.length) return review;
   const own = Array.isArray(review.obligation_assessments) ? review.obligation_assessments : [];
+  const items = requiredRequirements(args.deliveryContext);
+  const reserved = new Set(reservedAssessmentIds(args.deliveryContext));
   // Resolve against every required item, exactly as the gate does, so collisions are detected the same way.
-  const { byId } = resolveRequirementAssessments(requiredRequirements(args.deliveryContext), review,
-    reservedAssessmentIds(args.deliveryContext));
-  const assessedNow = (id) => own.some((a) => a?.obligation_id === id) || byId.has(id);
+  const { byId } = resolveRequirementAssessments(items, review, [...reserved]);
+  const claims = (a, id) => {
+    const answered = a?.obligation_id;
+    if (answered === id) return true;
+    if (reserved.has(answered) || items.some((i) => i.id === answered)) return false;
+    const key = requirementMatchKey(answered);
+    return key !== null && key === requirementMatchKey(id);
+  };
+  const assessedNow = (id) => byId.has(id) || own.some((a) => claims(a, id));
   return { ...review, obligation_assessments: [...own, ...carried.filter((a) => !assessedNow(a.obligation_id))] };
+}
+
+/**
+ * The carried set of an attempt that resumes the previous attempt's review (`reviewResume`): exactly the set
+ * that previous attempt carried, because the resumed conversation was asked only for the rest. Nothing the
+ * resumed conversation verified since is added (it was not a finished answer when the checkpoint was saved),
+ * and nothing carries unless the task and its requirement items are unchanged.
+ */
+export function resumedCarriedAssessments(previous, args) {
+  const carried = previous?.args?.reviewCarried;
+  if (!Array.isArray(carried) || !carried.length || previous.kind) return [];
+  if (!equal(previous.task, args?.task)) return [];
+  if (!equal(requirementItems(previous.args.deliveryContext), requirementItems(args?.deliveryContext))) return [];
+  return carried;
 }
 
 /**

@@ -70,9 +70,10 @@ export function guarded(name, program, args, files) {
 
 export function reviewRequirements(args) {
   const repairs = (args.contextUpdates ?? []).filter(update => update.kind === "repair_check");
-  if (!repairs.length) return args.requirements;
+  const requirements = args.requirements + carriedNote(args);
+  if (!repairs.length) return requirements;
   return (
-    args.requirements +
+    requirements +
     "\n\nVerification command repair (does not change the criteria above):\n" +
     repairs.map(update => update.reason).join("\n") +
     "\nPrior attempt: " +
@@ -81,6 +82,21 @@ export function reviewRequirements(args) {
     JSON.stringify(args.checks) +
     "\nReview that the repaired commands still exercise the approved coverage; a successful no-op is not verification."
   );
+}
+
+/**
+ * What a verification-only retry tells its reviewer about requirements carried forward (carry-forward.mjs): they
+ * were verified by an earlier review of this same tree and context, are left out of the request's obligations, and
+ * must not be answered, because review-cli's completion gate rejects any id outside the obligations. This
+ * overrides the context's general instruction to assess every entry in `requirements`. Empty without a carry.
+ */
+function carriedNote(args) {
+  const carried = (args.reviewCarried ?? []).map((a) => a.obligation_id);
+  if (!carried.length) return "";
+  return "\n\nCarried forward: an earlier independent review of this same tree and context already verified " +
+    carried.join(", ") + ". These are not in this request's obligations: do not assess them. Give one " +
+    "obligation_assessments entry for each id in the request's obligations and for no other id; the completion " +
+    "gate rejects any other id. They remain context for judging the change.";
 }
 
 /**

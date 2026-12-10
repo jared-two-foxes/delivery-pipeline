@@ -6,8 +6,10 @@ import {
   effectiveReview,
   attemptNormalisations,
   reviewedConductorReview,
+  resumedCarriedAssessments,
 } from "../../src/lib/verification/carry-forward.mjs";
 import { reviewObligations } from "../../src/lib/verification/obligations.mjs";
+import { reviewRequirements } from "../../src/lib/verification/workflow.mjs";
 import { requirementBlock } from "../../src/lib/verification/result.mjs";
 
 const item = (id, binding = "b-" + id) => ({ id: "requirement:" + id, requirement: id, text: "Text " + id,
@@ -36,7 +38,10 @@ const assess = (id, disposition = "verified", evidence = "Inspected " + id) => (
 const previous = (overrides = {}) => ({
   featureInstanceId: "instance",
   task,
+  before: source,
   after: source,
+  // The review boundary: the snapshot the previous review examined.
+  reviewSnapshot: { ...source, bookkeepingVisible: false },
   args: args({ previousAttempt: undefined, input: '{"operations":[{"type":"create_file"}]}' }),
   result: { conductor: { review: review([assess("requirement:R1")]) } },
   ...overrides,
@@ -50,6 +55,13 @@ test("nothing carries unless the retry re-reviews exactly what the previous revi
     [args(), previous({ featureInstanceId: "other" }), "another feature instance"],
     [args(), previous({ task: { ...task, taskId: "G" } }), "another task"],
     [args(), previous({ after: { ...source, tree: "changed" } }), "after-tree"],
+    // The previous review examined another tree than the one it left behind (the source changed during review),
+    // or retained no boundary at all: its answers are about something else.
+    [args(), previous({ reviewSnapshot: undefined }), "did not examine the previous attempt's after-tree"],
+    [args(), previous({ reviewSnapshot: { ...source, tree: "reviewed", digest: "reviewed" } }), "did not examine"],
+    [args(), previous({ reviewSnapshot: { ...source, digest: "reviewed" } }), "did not examine"],
+    [args(), previous({ reviewSnapshot: { ...source, head: "older" } }), "did not examine"],
+    [args(), previous({ reviewSnapshot: { ...source, bookkeepingVisible: true } }), "did not examine"],
     [args({ deliveryContext: context({ contractItems: [item("R1", "rebound"), item("R2")] }) }), previous(), "bindings changed"],
     [args({ deliveryContext: context({ contractItems: [item("R1")] }) }), previous(), "bindings changed"],
     [args({ deliveryContext: context({ obligations: [...context().obligations, { id: "obligation-2", text: "New" }] }) }),
@@ -110,6 +122,59 @@ test("the current review always wins over a carried assessment, and nothing is u
   // Without carried assessments the review is untouched.
   const plain = review([assess("requirement:R2")]);
   assert.equal(effectiveReview(plain, args()), plain);
+});
+
+test("competing current answers keep a carried verification out, though the gate resolves neither", () => {
+  const carried = [{ obligation_id: "requirement:R1", disposition: "verified", evidence: "Inspected", carried_from: "review-one" }];
+  const withCarried = args({ reviewCarried: carried });
+  // `R1` and `r1` both say unresolved: the gate cannot tell which one is the answer, and the old verification
+  // must not hide both objections.
+  const contested = review([assess("R1", "unresolved", "Still wrong"), assess("r1", "unresolved", "Also wrong"),
+    assess("requirement:R2")]);
+  const merged = effectiveReview(contested, withCarried);
+  assert.ok(!merged.obligation_assessments.some((a) => a.carried_from), JSON.stringify(merged));
+  assert.deepEqual(requirementBlock(merged, withCarried).ids, ["requirement:R1"]);
+  // Two exact answers to the canonical id are a claim too.
+  const doubled = review([assess("requirement:R1", "unresolved", "No"), assess("requirement:R1", "unresolved", "No"),
+    assess("requirement:R2")]);
+  assert.ok(!effectiveReview(doubled, withCarried).obligation_assessments.some((a) => a.carried_from));
+  // An exact answer to another obligation the review was asked is that obligation's own answer, not a claim.
+  const reserved = context({ obligations: [{ id: "r1", text: "Lower-case finding", source: "review-zero", status: "open" }] });
+  const withReserved = args({ deliveryContext: reserved, reviewCarried: carried });
+  assert.deepEqual(effectiveReview(review([assess("r1"), assess("requirement:R2")]), withReserved)
+    .obligation_assessments.map((a) => a.carried_from ?? null), [null, null, "review-one"]);
+  // Two required ids that differ only by case: an exact answer to one never counts as a claim on the other.
+  const cased = context({ contractItems: [item("A"), item("a")] });
+  const carriedA = [{ obligation_id: "requirement:A", disposition: "verified", evidence: "Inspected A", carried_from: "review-one" }];
+  const withCased = args({ deliveryContext: cased, reviewCarried: carriedA });
+  assert.deepEqual(effectiveReview(review([assess("requirement:a")]), withCased)
+    .obligation_assessments.map((a) => a.obligation_id), ["requirement:a", "requirement:A"]);
+});
+
+test("a resumed review keeps exactly the carried set of the attempt it resumes", () => {
+  const carried = [{ obligation_id: "requirement:R1", disposition: "verified", evidence: "Inspected", carried_from: "review-one" }];
+  // The attempt being resumed carried R1 and was asked only R2; its conversation may since have verified R2,
+  // but that is not a finished answer, so only R1 carries into the resumed attempt.
+  const resumed = previous({ args: args({ reviewCarried: carried }),
+    result: { conductor: { review: review([assess("requirement:R2")], { status: "INDETERMINATE", reason: "LIMIT_EXCEEDED" }) } } });
+  assert.deepEqual(resumedCarriedAssessments(resumed, args()), carried);
+  // The request, and so the resume identity, is the one the checkpoint was saved under.
+  const ids = (a) => reviewObligations(a).map((o) => o.id);
+  assert.deepEqual(ids(args({ reviewCarried: resumedCarriedAssessments(resumed, args()) })), ids(resumed.args));
+  // Nothing carried before, another task or changed requirement items: nothing carries.
+  assert.deepEqual(resumedCarriedAssessments(previous(), args()), []);
+  assert.deepEqual(resumedCarriedAssessments({ ...resumed, task: { ...task, taskId: "G" } }, args()), []);
+  assert.deepEqual(resumedCarriedAssessments(resumed,
+    args({ deliveryContext: context({ contractItems: [item("R1", "rebound"), item("R2")] }) })), []);
+});
+
+test("a retry tells its reviewer which requirements were carried and not to answer them", () => {
+  const carried = [{ obligation_id: "requirement:R1", disposition: "verified", evidence: "Inspected", carried_from: "review-one" }];
+  assert.equal(reviewRequirements({ requirements: "Criteria" }), "Criteria");
+  const text = reviewRequirements({ requirements: "Criteria", reviewCarried: carried });
+  assert.ok(text.startsWith("Criteria\n\nCarried forward: "), text);
+  assert.match(text, /already verified requirement:R1\. These are not in this request's obligations: do not assess them/);
+  assert.match(text, /for each id in the request's obligations and for no other id/);
 });
 
 test("the post-review gate counts carried verifications and still blocks on what is open", () => {

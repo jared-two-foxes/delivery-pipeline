@@ -17,7 +17,7 @@ import {
   resolveRequirementAssessments,
   reservedAssessmentIds,
 } from "../../lib/verification/requirements.mjs";
-import { effectiveReview, carriedAssessments } from "../../lib/verification/carry-forward.mjs";
+import { effectiveReview, carriedAssessments, resumedCarriedAssessments } from "../../lib/verification/carry-forward.mjs";
 import { readEvidence } from "../../lib/evidence/store.mjs";
 
 const requireValue = (ok, message) => { if (!ok) throw new Error(message); };
@@ -32,7 +32,8 @@ async function scaffold(repository, params, options) {
 /**
  * The review an attempt's evidence is drawn from: its own review plus the assessments carried forward into it
  * (see carry-forward.mjs). The carried set is re-derived from the previous attempt it names and must match what
- * the attempt retained, so a receipt cannot claim a verification no authenticated review made.
+ * the attempt retained, so a receipt cannot claim a verification no authenticated review made. An attempt that
+ * resumed the previous attempt's review re-derives as that attempt's own carried set (resumedCarriedAssessments).
  */
 async function authenticReview(repository, record) {
   const review = record.result?.conductor?.review;
@@ -41,7 +42,11 @@ async function authenticReview(repository, record) {
   const { reviewCarried: _carried, ...args } = record.args;
   const previous = await readEvidence(repository, args.previousAttempt);
   // Receipts retained before carried assessments recorded `assessed_as` re-derive without it.
-  const derived = carriedAssessments(previous, args, record.before, record.featureInstanceId);
+  // A resumed attempt keeps the previous attempt's carried set, which must itself re-derive from its own previous.
+  if (args.reviewResumeFrom) await authenticReview(repository, previous);
+  const derived = args.reviewResumeFrom
+    ? resumedCarriedAssessments(previous, args)
+    : carriedAssessments(previous, args, record.before, record.featureInstanceId);
   const withoutSpelling = derived.map(({ assessed_as: _spelling, ...rest }) => rest);
   requireValue(
     equal(derived, carried) || equal(withoutSpelling, carried),

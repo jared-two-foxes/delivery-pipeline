@@ -110,6 +110,7 @@ async function fixture(t, { requirements: featureRequirements = [{ id: "R1", tex
       "REVIEW_FIXTURE_REQUEST_LOG",
       "REVIEW_FIXTURE_V2_GATE",
       "REVIEW_FIXTURE_SPELL",
+      "REVIEW_FIXTURE_CHECKPOINT",
     ].map((k) => [k, process.env[k]]),
   );
   Object.assign(process.env, {
@@ -1803,6 +1804,8 @@ test(
     const [, second] = await requestLog(log);
     assert.deepEqual(second.obligations.filter((o) => o.id.startsWith("requirement:")).map((o) => o.id), ["requirement:R2"],
       "only the requirement the stopped review did not verify is asked again");
+    // The reviewer is told not to answer the carried id, which the completion gate would reject.
+    assert.match(second.context, /Carried forward: an earlier independent review of this same tree and context already verified requirement:R1\. These are not in this request's obligations: do not assess them/);
     const record = await readEvidence(f.directory, delivered.evidence.reference);
     assert.deepEqual(record.args.reviewCarried.map(({ obligation_id, carried_from }) => ({ obligation_id, carried_from })),
       [{ obligation_id: "requirement:R1", carried_from: "review-one" }]);
@@ -1811,6 +1814,83 @@ test(
     assert.equal(feature.tasks.F.status, "completed");
     for (const e of feature.evidence)
       assert.equal((await f.call("artifact-get", { payload: { reference: e.reference } })).artifact.receipt, delivered.evidence.reference);
+  },
+);
+
+test(
+  "answers a stopped review gave about a tree that changed during review never carry onto the changed tree",
+  integration,
+  async (t) => {
+    const f = await fixture(t, twoRequirements);
+    const log = path.join(f.directory, ".git", "review-requests");
+    process.env.REVIEW_FIXTURE_REQUEST_LOG = log;
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-one";
+    // The reviewer verified R1 and ran out of turns before R2, while the source changed under it.
+    process.env.REVIEW_FIXTURE_STATUS = "INDETERMINATE";
+    process.env.REVIEW_FIXTURE_REASON = "LIMIT_EXCEEDED";
+    process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS = "requirement:R2";
+    process.env.REVIEW_FIXTURE_DRIFT = "1";
+    const first = await executeAndCheckpoint(f.args, f.context, { invokeConductor: f.finalCommand });
+    assert.equal(first.status, "BLOCKED", JSON.stringify(first));
+    assert.equal(first.reason, "REQUIREMENTS_UNASSESSED", first.message);
+    const stopped = await readEvidence(f.directory, first.evidence.reference);
+    assert.notEqual(stopped.reviewSnapshot.digest, stopped.after.digest, "the review examined another tree than the one left");
+    delete process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS;
+    delete process.env.REVIEW_FIXTURE_DRIFT;
+    process.env.REVIEW_FIXTURE_STATUS = "APPROVED";
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-two";
+    process.env.REVIEW_FIXTURE_OBLIGATIONS_ONLY = "1";
+    const delivered = await executeAndCheckpoint({ previousAttempt: first.evidence.reference, input: '{"operations":[]}',
+      reviewMaxTurns: 21 }, f.context, { invokeConductor: f.finalCommand });
+    assert.equal(delivered.status, "PASSED", JSON.stringify(delivered));
+    const [, second] = await requestLog(log);
+    assert.deepEqual(second.obligations.filter((o) => o.id.startsWith("requirement:")).map((o) => o.id),
+      ["requirement:R1", "requirement:R2"], "both requirements are asked again about the tree as it is now");
+    const record = await readEvidence(f.directory, delivered.evidence.reference);
+    assert.equal(record.args.reviewCarried, undefined);
+    for (const e of (await f.call("list")).feature.evidence)
+      assert.equal((await f.call("artifact-get", { payload: { reference: e.reference } })).artifact.review.review_id, "review-two");
+  },
+);
+
+test(
+  "a review resumed after a carry-forward retry continues the same request and keeps the carried answer",
+  integration,
+  async (t) => {
+    const f = await fixture(t, twoRequirements);
+    const log = path.join(f.directory, ".git", "review-requests");
+    process.env.REVIEW_FIXTURE_REQUEST_LOG = log;
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-one";
+    process.env.REVIEW_FIXTURE_STATUS = "INDETERMINATE";
+    process.env.REVIEW_FIXTURE_REASON = "LIMIT_EXCEEDED";
+    process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS = "requirement:R2";
+    // First review: R1 verified, then the turn limit.
+    const first = await executeAndCheckpoint(f.args, f.context, { invokeConductor: f.finalCommand });
+    assert.equal(first.reason, "REQUIREMENTS_UNASSESSED", first.message);
+    // Verification-only retry: R1 carries, only R2 is asked, and this review also stops, leaving a checkpoint.
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-two";
+    process.env.REVIEW_FIXTURE_OBLIGATIONS_ONLY = "1";
+    process.env.REVIEW_FIXTURE_CHECKPOINT = "1";
+    const second = await executeAndCheckpoint({ previousAttempt: first.evidence.reference, input: '{"operations":[]}',
+      reviewMaxTurns: 21 }, f.context, { invokeConductor: f.finalCommand });
+    assert.equal(second.reason, "REQUIREMENTS_UNASSESSED", second.message);
+    assert.deepEqual(second.requirements, ["requirement:R2"]);
+    // Resume that review: same request (so review-cli accepts the checkpoint), R1 still carried, R2 answered.
+    delete process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS;
+    delete process.env.REVIEW_FIXTURE_CHECKPOINT;
+    process.env.REVIEW_FIXTURE_STATUS = "APPROVED";
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-three";
+    const delivered = await executeAndCheckpoint({ previousAttempt: second.evidence.reference, input: '{"operations":[]}',
+      reviewResume: true, reviewMaxTurns: 40 }, f.context, { invokeConductor: f.finalCommand });
+    assert.equal(delivered.status, "PASSED", JSON.stringify(delivered));
+    assert.equal(delivered.stage, "COMMITTED");
+    assert.match(await readFile(path.join(f.directory, ".git/trace"), "utf8"), /resumed\n/);
+    const [, asked, resumed] = await requestLog(log);
+    assert.deepEqual(resumed.obligations, asked.obligations, "the resumed review is asked exactly what was asked before");
+    const record = await readEvidence(f.directory, delivered.evidence.reference);
+    assert.deepEqual(record.args.reviewCarried.map(({ obligation_id, carried_from }) => ({ obligation_id, carried_from })),
+      [{ obligation_id: "requirement:R1", carried_from: "review-one" }]);
+    assert.equal((await f.call("list")).feature.tasks.F.status, "completed");
   },
 );
 

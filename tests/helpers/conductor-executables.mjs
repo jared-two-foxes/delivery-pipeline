@@ -117,6 +117,18 @@ if (v2 && process.env.REVIEW_FIXTURE_V2_GATE && status !== 'INDETERMINATE') {
       evidence: 'Answered after the completion gate rejected the first completion for ' + id });
   }
 }
+// Like review-cli's checkpoints: a review given --resume-from continues only a checkpoint saved under the same
+// --resume-identity, and with REVIEW_FIXTURE_CHECKPOINT a review that stops leaves a resumable checkpoint bound
+// to its own identity. Resumes are traced so tests can see the conversation continued.
+const identity = args.includes('--resume-identity') ? value('--resume-identity') : null;
+if (args.includes('--resume-from')) {
+  const saved = JSON.parse(fs.readFileSync(value('--resume-from'), 'utf8'));
+  if (saved.resume_identity !== identity) throw Error('review-cli refuses to resume a different request');
+  fs.appendFileSync('.git/trace', 'resumed\\n');
+}
+if (process.env.REVIEW_FIXTURE_CHECKPOINT && status === 'INDETERMINATE' && args.includes('--checkpoint'))
+  fs.writeFileSync(value('--checkpoint'), JSON.stringify({ version: 1, stopped_by: 'kernel.session_limit_exceeded',
+    progress: { turns: 20 }, resume_identity: identity }));
 if (process.env.REVIEW_FIXTURE_MALFORMED) { console.log('{invalid JSON'); process.exit(0); }
 if (process.env.REVIEW_FIXTURE_TAMPER) {
   const file = path.join(path.dirname(value('--request')), '0.receipt.json');
