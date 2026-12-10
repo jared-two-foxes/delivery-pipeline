@@ -5,7 +5,10 @@ import {
   resolveRequirementAssessments,
   requirementNormalisations,
   unverifiedRequirements,
+  reservedAssessmentIds,
 } from "../../src/lib/verification/requirements.mjs";
+import { requirementBlock } from "../../src/lib/verification/result.mjs";
+import { unverifiedObligations } from "../../src/lib/verification/obligations.mjs";
 
 const item = (id) => ({ id: "requirement:" + id, requirement: id, text: id, roles: ["contribute"] });
 const assess = (id, disposition = "verified", evidence = "Inspected the change") => ({ obligation_id: id, disposition, evidence });
@@ -106,4 +109,32 @@ test("requirementNormalisations reads a delivery context's required items", () =
   assert.deepEqual(requirementNormalisations(context, { obligation_assessments: [assess("SA-1.a"), assess("SA-1.z")] }),
     [{ requirement: "SA-1.a", canonical: "requirement:SA-1.a", assessed_as: "SA-1.a" }]);
   assert.deepEqual(requirementNormalisations(undefined, undefined), []);
+});
+
+test("1.2 an exact answer to another requested obligation is never also a requirement's spelling", () => {
+  // A task holding both an open finding `finding-abc` and the requirement `requirement:finding-abc`: a review that
+  // answers only `finding-abc` has assessed the finding, not the requirement.
+  const items = [{ ...item("finding-abc"), roles: ["contribute", "verify"] }];
+  const context = {
+    contractItems: [{ id: "feature_objective-x", text: "o" }, ...items],
+    obligations: [{ id: "finding-abc", text: "Fix it", source: "review-zero", status: "open" }],
+  };
+  const reserved = reservedAssessmentIds(context);
+  assert.deepEqual(reserved, ["finding-abc", "feature_objective-x"]);
+  const review = { status: "APPROVED", reason: "REVIEW_COMPLETED", obligation_assessments: [assess("finding-abc")] };
+  assert.equal(resolveRequirementAssessments(items, review, reserved).byId.size, 0);
+  assert.deepEqual(unverifiedRequirements(items, review, reserved).map((r) => [r.id, r.assessed]),
+    [["requirement:finding-abc", "not assessed"]]);
+  assert.deepEqual(requirementNormalisations(context, review), []);
+  // The task gate: the finding closes, and the requirement stays not assessed.
+  const args = { deliveryContext: context };
+  assert.deepEqual(unverifiedObligations(args, review), []);
+  const block = requirementBlock(review, args);
+  assert.equal(block.reason, "REQUIREMENTS_UNASSESSED");
+  assert.deepEqual(block.ids, ["requirement:finding-abc"]);
+  // Answering both exactly settles both.
+  const both = { ...review, obligation_assessments: [assess("finding-abc"), assess("requirement:finding-abc")] };
+  assert.equal(requirementBlock(both, args), null);
+  // Without the other obligation in scope the bare id is still recognised (1.1 is unchanged).
+  assert.equal(resolveRequirementAssessments(items, review).byId.get("requirement:finding-abc").assessedAs, "finding-abc");
 });

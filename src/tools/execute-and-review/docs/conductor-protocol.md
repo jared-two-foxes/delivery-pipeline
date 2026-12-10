@@ -93,8 +93,12 @@ obligations (a status may only have moved to verified), amendments and check
 definitions, and that review finished and authenticates. Only `verified`
 assessments with evidence carry; the new review's own answer for an id always
 wins. The carried set is retained in the attempt's args as `reviewCarried`, each
-entry tagged `carried_from` with the review that made it. Requirement evidence
-re-derives it from the previous attempt and cites that review.
+entry tagged `carried_from` with the review that made it and, when that review
+used a non-canonical spelling, `assessed_as` with that spelling. Requirement evidence
+re-derives it from the previous attempt and cites that review (with `assessed_as`),
+and the completing receipt's `requirementNormalisations` includes the carried
+spelling with its `carried_from`. A receipt's normalisations always come from the
+reviewed result, even when a later snapshot or HEAD check wrapped it in `actualResult`.
 
 ## Automatic post-review commit
 

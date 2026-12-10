@@ -255,7 +255,10 @@ required `requirement:<id>` only when it is `verified` with evidence; the id
 must be copied verbatim. Pi also accepts a recognisable non-canonical spelling
 (missing `requirement:` prefix, letter case, surrounding whitespace) when it
 matches exactly one required id, and records that normalisation in the
-receipt. It never guesses an id that matches none or several.
+receipt. It never guesses an id that matches none or several, and an answer
+whose id is exactly another obligation the review was asked (a `finding-`,
+`check-` or added obligation, or another contract item) belongs to that
+obligation only: it is never also counted as a requirement's spelling.
 
 ### Status values
 

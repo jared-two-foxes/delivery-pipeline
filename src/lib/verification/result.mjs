@@ -4,6 +4,7 @@ import {
   unverifiedRequirements,
   describeUnverifiedRequirements,
   resolveRequirementAssessments,
+  reservedAssessmentIds,
 } from "./requirements.mjs";
 import { verificationChecks } from "./checks.mjs";
 import { authenticNormalized } from "./workflow.mjs";
@@ -63,14 +64,15 @@ export function requirementBlock(review, args) {
     } : null;
   }
   if (review.status !== "APPROVED") return null;
-  const open = unverifiedRequirements(items, review);
+  const reserved = reservedAssessmentIds(args?.deliveryContext);
+  const open = unverifiedRequirements(items, review, reserved);
   if (!open.length) return null;
   const legitimate = open.filter((r) => r.assessed === "unresolved" || r.assessed === "not_applicable");
   const unassessed = open.filter((r) => !legitimate.includes(r)).map((r) => r.id);
   const ids = open.map((r) => r.id);
   if (!legitimate.length)
     return { reason: "REQUIREMENTS_UNASSESSED", ids, unresolved: [], unassessed, message: describeUnverifiedRequirements(open) };
-  const { byId } = resolveRequirementAssessments(items, review);
+  const { byId } = resolveRequirementAssessments(items, review, reserved);
   return {
     reason: "REQUIREMENT_UNRESOLVED",
     ids,

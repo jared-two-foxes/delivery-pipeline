@@ -25,7 +25,7 @@ import { snapshot } from "../../lib/git/snapshot.mjs";
 import { retainEvidence, readEvidence } from "../../lib/evidence/store.mjs";
 import { retainAttempt, taskReceipts } from "../../lib/evidence/attempts.mjs";
 import { verificationFailure, verificationOutcome, requirementBlock } from "../../lib/verification/result.mjs";
-import { requirementNormalisations } from "../../lib/verification/requirements.mjs";
+import { attemptNormalisations } from "../../lib/verification/carry-forward.mjs";
 import { taskHasNoDelta } from "../../lib/verification/no-delta.mjs";
 import { requireFeatureAuthorization } from "../scaffold/feature-authorization.mjs";
 import { assertLatestAttempt } from "../../lib/verification/attempt-chain.mjs";
@@ -457,7 +457,7 @@ export async function sealVerification(plan) {
       producer: "pi.command-receipts/v2",
       deliveryRequest: plan.deliveryRequest,
       // Additive: how the review's requirement ids were matched to canonical ids (empty when all exact).
-      requirementNormalisations: requirementNormalisations(plan.args.deliveryContext, conductor.review),
+      requirementNormalisations: attemptNormalisations(plan.args, { conductor }),
     };
     const reference = await retainAttempt(plan.repository, record);
     await writeFile(
@@ -751,8 +751,7 @@ export async function runPipeline(meta, feature, context, options = {}) {
         .then(JSON.parse)
         .catch(() => null),
       result: outcome,
-      requirementNormalisations: requirementNormalisations(meta.args.deliveryContext,
-        (outcome.conductor ?? outcome.actualResult?.conductor)?.review),
+      requirementNormalisations: attemptNormalisations(meta.args, outcome),
     });
     // A small stable file: the continuation handle survives even when the tool result is large or lost.
     await writeFile(

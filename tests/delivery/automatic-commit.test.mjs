@@ -109,6 +109,7 @@ async function fixture(t, { requirements: featureRequirements = [{ id: "R1", tex
       "REVIEW_FIXTURE_REVIEW_ID",
       "REVIEW_FIXTURE_REQUEST_LOG",
       "REVIEW_FIXTURE_V2_GATE",
+      "REVIEW_FIXTURE_SPELL",
     ].map((k) => [k, process.env[k]]),
   );
   Object.assign(process.env, {
@@ -1729,6 +1730,47 @@ test(
     const forged = { ...record, args: { ...record.args, reviewCarried: record.args.reviewCarried.map((a) => ({ ...a, evidence: "forged" })) } };
     await assert.rejects(plannedRequirementEvidence(f.directory, feature, forged, delivered.evidence.reference),
       /carried-forward assessments do not re-derive/);
+  },
+);
+
+test(
+  "a requirement first counted from a non-canonical spelling keeps that spelling through a verification-only retry",
+  integration,
+  async (t) => {
+    const f = await fixture(t, twoRequirements);
+    f.args.checkEnvironmentInputs = reusableEnvironment;
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-one";
+    process.env.REVIEW_FIXTURE_SPELL = "requirement:R1=R1";
+    process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS = "requirement:R2";
+    const first = await executeAndCheckpoint(f.args, f.context, { invokeConductor: f.finalCommand });
+    assert.equal(first.reason, "REQUIREMENTS_UNASSESSED", JSON.stringify(first));
+    assert.deepEqual(first.requirements, ["requirement:R2"]);
+    delete process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS;
+    delete process.env.REVIEW_FIXTURE_SPELL;
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-two";
+    process.env.REVIEW_FIXTURE_OBLIGATIONS_ONLY = "1";
+    const delivered = await executeAndCheckpoint({ previousAttempt: first.evidence.reference, input: '{"operations":[]}' },
+      f.context, { invokeConductor: f.finalCommand });
+    assert.equal(delivered.status, "PASSED", JSON.stringify(delivered));
+    assert.equal(delivered.stage, "COMMITTED");
+    const record = await readEvidence(f.directory, delivered.evidence.reference);
+    // The carried assessment keeps the canonical id and the spelling the verifying review used.
+    assert.deepEqual(record.args.reviewCarried.map(({ obligation_id, assessed_as, carried_from }) =>
+      ({ obligation_id, assessed_as, carried_from })),
+    [{ obligation_id: "requirement:R1", assessed_as: "R1", carried_from: "review-one" }]);
+    // The completing receipt records the normalisation, naming the review that made it.
+    assert.deepEqual(record.requirementNormalisations,
+      [{ requirement: "R1", canonical: "requirement:R1", assessed_as: "R1", carried_from: "review-one" }]);
+    // Evidence cites the canonical id and keeps the original spelling.
+    const feature = (await f.call("list")).feature;
+    assert.equal(feature.tasks.F.status, "completed");
+    const cited = {};
+    for (const e of feature.evidence)
+      cited[e.requirement] = (await f.call("artifact-get", { payload: { reference: e.reference } })).artifact.review;
+    assert.equal(cited.R1.obligation_id, "requirement:R1");
+    assert.equal(cited.R1.assessed_as, "R1");
+    assert.equal(cited.R1.review_id, "review-one");
+    assert.equal(cited.R2.assessed_as, undefined);
   },
 );
 

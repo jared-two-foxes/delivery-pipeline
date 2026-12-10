@@ -20,7 +20,9 @@
 // made them, so requirement evidence cites that review. Open non-requirement obligations need no carrying:
 // the delivery context already marks the ones a completed review verified.
 import { isDeepStrictEqual as equal } from "node:util";
-import { requiredRequirements, requirementItems, resolveRequirementAssessments } from "./requirements.mjs";
+import {
+  requiredRequirements, requirementItems, resolveRequirementAssessments, reservedAssessmentIds, requirementNormalisations,
+} from "./requirements.mjs";
 import { verificationChecks } from "./checks.mjs";
 import { authenticNormalized } from "./workflow.mjs";
 
@@ -76,7 +78,8 @@ export function carryForwardProblem(previous, args, source, instanceId) {
 /**
  * The verified assessments the previous attempt's review made for this task's required requirements, as
  * `{obligation_id, disposition: "verified", evidence, carried_from}` with canonical ids (a recognisable
- * non-canonical spelling resolves exactly as at the gate), or [] when nothing may carry.
+ * non-canonical spelling resolves exactly as at the gate, and the spelling the review used is kept in
+ * `assessed_as`), or [] when nothing may carry.
  */
 export function carriedAssessments(previous, args, source, instanceId) {
   if (carryForwardProblem(previous, args, source, instanceId)) return [];
@@ -85,12 +88,16 @@ export function carriedAssessments(previous, args, source, instanceId) {
   // each assessment keeps citing the review that actually made it.
   const review = effectiveReview(own, previous.args);
   const items = requiredRequirements(args.deliveryContext);
-  const { byId } = resolveRequirementAssessments(items, review);
+  const { byId } = resolveRequirementAssessments(items, review, reservedAssessmentIds(args.deliveryContext));
   return items.flatMap((item) => {
-    const a = byId.get(item.id)?.assessment;
+    const resolved = byId.get(item.id);
+    const a = resolved?.assessment;
+    // The spelling the verifying review used, when it was not the canonical id (kept across chained retries).
+    const assessedAs = resolved?.assessedAs ?? (text(a?.assessed_as) ? a.assessed_as : null);
     return a?.disposition === "verified" && text(a.evidence)
       ? [{ obligation_id: item.id, disposition: "verified", evidence: a.evidence,
-          carried_from: text(a.carried_from) ? a.carried_from : own.review_id }]
+          carried_from: text(a.carried_from) ? a.carried_from : own.review_id,
+          ...(assessedAs === null ? {} : { assessed_as: assessedAs }) }]
       : [];
   });
 }
@@ -105,7 +112,27 @@ export function effectiveReview(review, args) {
   if (!review || !carried.length) return review;
   const own = Array.isArray(review.obligation_assessments) ? review.obligation_assessments : [];
   // Resolve against every required item, exactly as the gate does, so collisions are detected the same way.
-  const { byId } = resolveRequirementAssessments(requiredRequirements(args.deliveryContext), review);
+  const { byId } = resolveRequirementAssessments(requiredRequirements(args.deliveryContext), review,
+    reservedAssessmentIds(args.deliveryContext));
   const assessedNow = (id) => own.some((a) => a?.obligation_id === id) || byId.has(id);
   return { ...review, obligation_assessments: [...own, ...carried.filter((a) => !assessedNow(a.obligation_id))] };
+}
+
+/**
+ * The review a result was decided on: its own, or, when a later precondition (a changed review snapshot or HEAD)
+ * wrapped the reviewed result in `actualResult`, the review inside it, however deeply wrapped.
+ */
+export function reviewedConductorReview(result) {
+  for (let r = result, depth = 0; r && depth < 8; r = r.actualResult, depth++)
+    if (r.conductor?.review) return r.conductor.review;
+  return undefined;
+}
+
+/**
+ * The id normalisations an attempt's receipt records: those of the review the result was decided on, including
+ * the original spelling of any assessment carried forward into it (see requirementNormalisations).
+ */
+export function attemptNormalisations(args, result) {
+  const review = reviewedConductorReview(result);
+  return review ? requirementNormalisations(args?.deliveryContext, effectiveReview(review, args)) : [];
 }

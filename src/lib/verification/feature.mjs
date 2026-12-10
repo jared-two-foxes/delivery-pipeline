@@ -222,7 +222,8 @@ export function authenticateFeatureRecord(
   );
   // Every canonical feature requirement, by its stable id, needs an explicit verified assessment.
   requireValue(Array.isArray(requirementObligations), "Feature requirement obligations are required to authenticate a result");
-  const unassessed = unverifiedRequirements(requirementObligations, record.review);
+  const unassessed = unverifiedRequirements(requirementObligations, record.review,
+    obligationsToAssess(reviewTasks, record.obligations ?? []).map((o) => o.id));
   requireValue(unassessed.length === 0, describeUnverifiedRequirements(unassessed));
   requireValue(
     record.review.status === "APPROVED" &&

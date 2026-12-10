@@ -4,6 +4,8 @@ import {
   carryForwardProblem,
   carriedAssessments,
   effectiveReview,
+  attemptNormalisations,
+  reviewedConductorReview,
 } from "../../src/lib/verification/carry-forward.mjs";
 import { reviewObligations } from "../../src/lib/verification/obligations.mjs";
 import { requirementBlock } from "../../src/lib/verification/result.mjs";
@@ -112,4 +114,35 @@ test("the post-review gate counts carried verifications and still blocks on what
   const block = (a) => requirementBlock(effectiveReview(conductor.review, a), a);
   assert.deepEqual(block(args()).ids, ["requirement:R1"]);
   assert.equal(block(args({ reviewCarried: carried })), null);
+});
+
+test("a carried assessment keeps the spelling the verifying review used, and the completing receipt records it", () => {
+  // The previous review counted a bare `R1`; the retry verified R2. (Deriving the carried set from an
+  // authenticated previous attempt is covered end to end in automatic-commit.test.mjs.)
+  const carried = [{ obligation_id: "requirement:R1", disposition: "verified", evidence: "Inspected R1",
+    carried_from: "review-one", assessed_as: "R1" }];
+  const current = { conductor: { review: review([assess("requirement:R2")], { review_id: "review-two" }) } };
+  assert.deepEqual(attemptNormalisations(args({ reviewCarried: carried }), current), [
+    { requirement: "R1", canonical: "requirement:R1", assessed_as: "R1", carried_from: "review-one" },
+  ]);
+  // A carried assessment that was answered exactly records nothing.
+  const { assessed_as: _spelling, ...exact } = carried[0];
+  assert.deepEqual(attemptNormalisations(args({ reviewCarried: [exact] }), current), []);
+  // The retry's own answer wins over the carried one, spelling included.
+  const answeredNow = { conductor: { review: review([assess("requirement:R1"), assess("requirement:R2")]) } };
+  assert.deepEqual(attemptNormalisations(args({ reviewCarried: carried }), answeredNow), []);
+});
+
+test("receipt normalisations are read from the reviewed result, however a later precondition wrapped it", () => {
+  const reviewed = { status: "PASSED", conductor: { review: review([assess("R1"), assess("requirement:R2")]) } };
+  const expected = [{ requirement: "R1", canonical: "requirement:R1", assessed_as: "R1" }];
+  assert.deepEqual(attemptNormalisations(args(), reviewed), expected);
+  // A snapshot change, then a HEAD change, each wrap the result they block.
+  const snapshot = { status: "BLOCKED", reason: "REVIEW_SNAPSHOT_CHANGED", actualResult: reviewed };
+  const head = { status: "BLOCKED", reason: "HEAD_CHANGED", actualResult: snapshot };
+  for (const wrapped of [snapshot, head]) {
+    assert.equal(reviewedConductorReview(wrapped), reviewed.conductor.review);
+    assert.deepEqual(attemptNormalisations(args(), wrapped), expected, wrapped.reason);
+  }
+  assert.deepEqual(attemptNormalisations(args(), { status: "BLOCKED", reason: "HEAD_CHANGED" }), []);
 });

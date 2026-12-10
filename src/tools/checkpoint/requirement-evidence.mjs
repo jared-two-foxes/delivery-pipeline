@@ -15,6 +15,7 @@ import {
   unverifiedRequirements,
   describeUnverifiedRequirements,
   resolveRequirementAssessments,
+  reservedAssessmentIds,
 } from "../../lib/verification/requirements.mjs";
 import { effectiveReview, carriedAssessments } from "../../lib/verification/carry-forward.mjs";
 import { readEvidence } from "../../lib/evidence/store.mjs";
@@ -39,15 +40,20 @@ async function authenticReview(repository, record) {
   if (!carried?.length) return review;
   const { reviewCarried: _carried, ...args } = record.args;
   const previous = await readEvidence(repository, args.previousAttempt);
+  // Receipts retained before carried assessments recorded `assessed_as` re-derive without it.
+  const derived = carriedAssessments(previous, args, record.before, record.featureInstanceId);
+  const withoutSpelling = derived.map(({ assessed_as: _spelling, ...rest }) => rest);
   requireValue(
-    equal(carriedAssessments(previous, args, record.before, record.featureInstanceId), carried),
+    equal(derived, carried) || equal(withoutSpelling, carried),
     "The attempt's carried-forward assessments do not re-derive from the previous attempt " + args.previousAttempt,
   );
   return effectiveReview(review, record.args);
 }
 
 /** The review an evidence artifact cites for one requirement: the review that verified it, even when carried. */
-function citedReview(review, obligationId, assessment, assessedAs) {
+function citedReview(review, obligationId, assessment, resolvedAs) {
+  // A carried assessment keeps the spelling the review that made it used.
+  const assessedAs = resolvedAs ?? (typeof assessment.assessed_as === "string" ? assessment.assessed_as : null);
   return {
     review_id: assessment.carried_from ?? review.review_id,
     obligation_id: obligationId,
@@ -85,9 +91,10 @@ export async function plannedRequirementEvidence(repository, feature, record, re
       "see; run the task again: the next attempt reviews Scaffold's current requirements",
   );
   const review = await authenticReview(repository, record);
-  const open = unverifiedRequirements(reviewed, review);
+  const reserved = reservedAssessmentIds(record.args?.deliveryContext);
+  const open = unverifiedRequirements(reviewed, review, reserved);
   requireValue(open.length === 0, describeUnverifiedRequirements(open));
-  const { byId } = resolveRequirementAssessments(reviewed, review);
+  const { byId } = resolveRequirementAssessments(reviewed, review, reserved);
   return current.flatMap((r) => {
     const { assessment, assessedAs } = byId.get(requirementObligationId(r.id));
     const binding = r.binding;
@@ -243,10 +250,11 @@ export async function planRebinding(repository, feature, view, authenticate) {
     } catch (error) {
       skip(error.message); continue;
     }
-    if (!reviewed || !reviewed.roles.includes(entry.role) || unverifiedRequirements([reviewed], review).length) {
+    const reserved = reservedAssessmentIds(record.args?.deliveryContext);
+    if (!reviewed || !reviewed.roles.includes(entry.role) || unverifiedRequirements([reviewed], review, reserved).length) {
       skip("the retained review did not verify this requirement in this role"); continue;
     }
-    const { assessment, assessedAs } = resolveRequirementAssessments([reviewed], review).byId.get(reviewed.id);
+    const { assessment, assessedAs } = resolveRequirementAssessments([reviewed], review, reserved).byId.get(reviewed.id);
     plan.push({ entry, binding, holders: current,
       review: citedReview(review, requirementObligationId(entry.requirement), assessment, assessedAs) });
   }

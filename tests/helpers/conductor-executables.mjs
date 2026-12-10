@@ -101,7 +101,10 @@ const obligation_assessments = obligations.filter(o => o.status !== 'independent
     .filter(r => !(process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS ?? '').split(',').includes(r.id))
     .filter(r => !(v2 && process.env.REVIEW_FIXTURE_OBLIGATIONS_ONLY) || request.obligations.some(o => o.id === r.id))
     .map(r => ({
-    obligation_id: process.env.REVIEW_FIXTURE_REQUIREMENT_ID ?? r.id, disposition: process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION ?? 'verified',
+    // REVIEW_FIXTURE_SPELL: comma-separated canonical=spelled pairs, answering only those ids under another spelling.
+    obligation_id: process.env.REVIEW_FIXTURE_REQUIREMENT_ID ?? Object.fromEntries((process.env.REVIEW_FIXTURE_SPELL ?? '')
+      .split(',').filter(Boolean).map(p => p.split('=')))[r.id] ?? r.id,
+    disposition: process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION ?? 'verified',
     evidence: process.env.REVIEW_FIXTURE_REQUIREMENT_EVIDENCE ?? 'Independent fixture inspected the change against ' + r.id })));
 // Like review-cli's completion gate on review.request/v2 (SA-700): a completion that leaves an obligation id
 // without exactly one entry is rejected inside the review, and the model completes again with the missing

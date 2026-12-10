@@ -17,11 +17,10 @@ import { validateBinding } from "../../lib/delivery-state/binding.mjs";
 import { snapshot, baselineMismatch } from "../../lib/git/snapshot.mjs";
 import { readEvidence, retainEvidence } from "../../lib/evidence/store.mjs";
 import { stripInternalReviewArgs, withReviewCheckpoint } from "../../lib/review/checkpoint.mjs";
-import { carriedAssessments } from "../../lib/verification/carry-forward.mjs";
+import { carriedAssessments, attemptNormalisations } from "../../lib/verification/carry-forward.mjs";
 import { retainAttempt } from "../../lib/evidence/attempts.mjs";
 import { ensureWorkDirectory } from "../../lib/git/workspace.mjs";
 import { verificationOutcome, requirementBlock } from "../../lib/verification/result.mjs";
-import { requirementNormalisations } from "../../lib/verification/requirements.mjs";
 import { taskHasNoDelta } from "../../lib/verification/no-delta.mjs";
 import {
   readTaskHandoff,
@@ -796,8 +795,9 @@ export async function executeAndReview(args, context = {}, options = {}) {
         workflow: workflow ?? null,
         reviewSnapshot,
         result,
-        // Additive: how the review's requirement ids were matched to canonical ids (empty when all exact).
-        requirementNormalisations: requirementNormalisations(args.deliveryContext, result.conductor?.review),
+        // Additive: how the review's requirement ids were matched to canonical ids (empty when all exact). Read
+        // from the reviewed result even when a later snapshot or HEAD check wrapped it in `actualResult`.
+        requirementNormalisations: attemptNormalisations(args, result),
       });
       return await finishDelivery({
         ...result,
