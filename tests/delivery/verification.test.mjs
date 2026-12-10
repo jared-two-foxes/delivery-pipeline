@@ -370,6 +370,33 @@ test("source changes after the final selected check invalidate the review snapsh
   assert.notEqual(receipt.reviewSnapshot.digest, receipt.after.digest);
 });
 
+test("a receipt keeps the review's id normalisations when a snapshot or HEAD change blocks after review", async (t) => {
+  for (const drift of ["source", "head"]) {
+    const f = await fixture(t);
+    const result = await executeAndReview(
+      f.args,
+      { directory: f.dir },
+      {
+        invokeConductor: async (json) => {
+          // The reviewer answered the task's requirement under a bare (non-canonical) id.
+          const response = await respond(json, { review: { status: "APPROVED", obligation_assessments: [
+            { obligation_id: "F.works", disposition: "verified", evidence: "Inspected the change" }] } });
+          await writeFile(path.join(f.dir, "source.txt"), "drift during review");
+          if (drift === "head") {
+            execFileSync("git", ["commit", "-qam", "moved during review"], { cwd: f.dir });
+          }
+          return response;
+        },
+      },
+    );
+    assert.equal(result.status, "BLOCKED", drift);
+    assert.equal(result.reason, drift === "head" ? "HEAD_CHANGED" : "REVIEW_SNAPSHOT_CHANGED", drift);
+    const receipt = await readEvidence(f.dir, result.evidence.reference);
+    assert.deepEqual(receipt.requirementNormalisations,
+      [{ requirement: "F.works", canonical: "requirement:F.works", assessed_as: "F.works" }], drift);
+  }
+});
+
 test("verification accepts checks only, without legacy conversion", () => {
   const checks = [
     { name: "compile", command: ["cargo", "check"] },

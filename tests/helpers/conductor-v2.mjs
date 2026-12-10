@@ -12,7 +12,8 @@ export async function requestView(request) {
   const underlying = command => command.args[0].endsWith('input-guard.mjs') ? JSON.parse(command.args[1]) : command;
   const reviewCommand = underlying(request.commands.at(-1));
   const review = JSON.parse(await readFile(reviewCommand.args[reviewCommand.args.indexOf('--request') + 1], 'utf8'));
-  const requirements = await readFile(review.requirements, 'utf8');
+  // review.request/v2 carries the criteria inline; v1 names a requirements file.
+  const requirements = review.schema === 'review.request/v2' ? review.context : await readFile(review.requirements, 'utf8');
   const flag = name => reviewCommand.args[reviewCommand.args.indexOf(name) + 1];
   const settings = {};
   for (const [name, option] of [['wall_clock_budget_secs', '--wall-clock-budget-secs'], ['max_turns', '--max-turns'],

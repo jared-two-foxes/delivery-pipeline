@@ -8,6 +8,27 @@ export function reviewRequest(repository, baseRef, headRef, requirementsPath) {
     base_ref: baseRef, head_ref: headRef, requirements: requirementsPath };
 }
 
+export const REVIEW_REQUEST_V2 = "review.request/v2";
+
+/**
+ * `review.request/v2`: `context` is inline review background (never a path) and `obligations` are the
+ * questions the review must answer, one `obligation_assessments` entry per id. review-cli's completion gate
+ * rejects a missing, unknown or duplicate id inside the review, so an approval can no longer omit one.
+ */
+export function reviewRequestV2({ repository, base, head, context, obligations }) {
+  requireValue(typeof context === "string" && context.trim() && !context.includes("\0"),
+    "Review context must be nonempty text");
+  requireValue(
+    Array.isArray(obligations) &&
+      obligations.every((o) => o && typeof o.id === "string" && o.id.trim() && !o.id.includes("\0") &&
+        typeof o.question === "string" && o.question.trim() && !o.question.includes("\0")) &&
+      new Set(obligations.map((o) => o.id)).size === obligations.length,
+    "Review obligations need unique nonempty ids and nonempty questions",
+  );
+  return { schema: REVIEW_REQUEST_V2, repository_path: repository, base_ref: base, head_ref: head,
+    context, obligations: obligations.map(({ id, question }) => ({ id, question })) };
+}
+
 export function reviewExecutable() {
   return process.env.REVIEW_CLI_BIN ?? "review-cli";
 }
@@ -26,7 +47,9 @@ export function reviewStep(requestPath, request, requirements, settings, {
       ...(resumeFrom === undefined ? [] : ["--resume-from", resumeFrom]),
       ...(resumeIdentity === undefined ? [] : ["--resume-identity", resumeIdentity]),
       ...limits],
-    files: [[requestPath, JSON.stringify(request)], [request.requirements, requirements]],
+    // A v1 request names a requirements file; a v2 request carries its context inline.
+    files: [[requestPath, JSON.stringify(request)],
+      ...(request.requirements === undefined ? [] : [[request.requirements, requirements]])],
   };
 }
 
@@ -153,6 +176,14 @@ export function validateReviewResult(value, code) {
       "Invalid independent obligation assessments",
     );
   }
+  // review.request/v2: an INDETERMINATE review names the obligations it never answered.
+  if (value.unanswered_obligations !== undefined)
+    requireValue(
+      Array.isArray(value.unanswered_obligations) &&
+        value.unanswered_obligations.every((id) => typeof id === "string" && id.trim()) &&
+        new Set(value.unanswered_obligations).size === value.unanswered_obligations.length,
+      "Invalid unanswered obligations",
+    );
   const blocking = value.findings.some((f) => f.blocking);
   requireValue(
     value.status === "INDETERMINATE" ||

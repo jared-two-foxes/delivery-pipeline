@@ -11,9 +11,12 @@ import { reviewCheckpointPath } from "../review/checkpoint.mjs";
 import {
   deliveryReviewSettings,
   reviewRequest,
+  reviewRequestV2,
+  REVIEW_REQUEST_V2,
   reviewStep,
   validateReviewResult,
 } from "../review/client.mjs";
+import { reviewObligations } from "./obligations.mjs";
 
 const requireValue = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -67,9 +70,10 @@ export function guarded(name, program, args, files) {
 
 export function reviewRequirements(args) {
   const repairs = (args.contextUpdates ?? []).filter(update => update.kind === "repair_check");
-  if (!repairs.length) return args.requirements;
+  const requirements = args.requirements + carriedNote(args);
+  if (!repairs.length) return requirements;
   return (
-    args.requirements +
+    requirements +
     "\n\nVerification command repair (does not change the criteria above):\n" +
     repairs.map(update => update.reason).join("\n") +
     "\nPrior attempt: " +
@@ -78,6 +82,41 @@ export function reviewRequirements(args) {
     JSON.stringify(args.checks) +
     "\nReview that the repaired commands still exercise the approved coverage; a successful no-op is not verification."
   );
+}
+
+/**
+ * What a verification-only retry tells its reviewer about requirements carried forward (carry-forward.mjs): they
+ * were verified by an earlier review of this same tree and context, are left out of the request's obligations, and
+ * must not be answered, because review-cli's completion gate rejects any id outside the obligations. This
+ * overrides the context's general instruction to assess every entry in `requirements`. Empty without a carry.
+ */
+function carriedNote(args) {
+  const carried = (args.reviewCarried ?? []).map((a) => a.obligation_id);
+  if (!carried.length) return "";
+  return "\n\nCarried forward: an earlier independent review of this same tree and context already verified " +
+    carried.join(", ") + ". These are not in this request's obligations: do not assess them. Give one " +
+    "obligation_assessments entry for each id in the request's obligations and for no other id; the completion " +
+    "gate rejects any other id. They remain context for judging the change.";
+}
+
+/**
+ * The task review request. New attempts send `review.request/v2` (rendered criteria as `context`, enforced items
+ * as `obligations`); `schema` "review.request/v1" re-derives the request of an attempt retained before v2.
+ */
+export function taskReviewRequest(repository, args, directory, schema = REVIEW_REQUEST_V2) {
+  return schema === REVIEW_REQUEST_V2
+    ? reviewRequestV2({ repository, base: args.baseRef, head: ":working", context: reviewRequirements(args),
+      obligations: reviewObligations(args) })
+    : reviewRequest(repository, args.baseRef, ":working", path.join(directory, "requirements.md"));
+}
+
+// Resume identity: the criteria, plus the obligations for a v2 request, so a resume after an obligation change
+// (a new finding, a closed one) is refused rather than continuing a review that answered different questions.
+function reviewResumeIdentity(inputs) {
+  const criteria = criteriaIdentity(inputs.requirements);
+  // With no obligations the identity is the criteria alone, as for v1.
+  const obligations = inputs.review?.schema === REVIEW_REQUEST_V2 ? inputs.review.obligations : [];
+  return obligations.length ? "sha256:" + digest(criteria + "\n" + JSON.stringify(obligations)) : criteria;
 }
 
 export function deliveryReviewStep(directory, args, inputs, program) {
@@ -90,7 +129,7 @@ export function deliveryReviewStep(directory, args, inputs, program) {
         checkpointPath: reviewCheckpointPath(directory),
         // The review receives these criteria plus per-attempt check evidence (review-handoff.mjs), so its
         // requirements text differs on every attempt. Bind the checkpoint to the criteria alone.
-        resumeIdentity: criteriaIdentity(inputs.requirements),
+        resumeIdentity: reviewResumeIdentity(inputs),
       } : {}),
       ...(settings.resumeFrom ? { resumeFrom: settings.resumeFrom } : {}),
     });
@@ -110,9 +149,9 @@ export function authenticateWorkflow(workflow, request, args, repository) {
   requireValue(
     equal(workflow.inputs.execution, executorInput(args.input)) &&
       workflow.inputs.requirements === reviewRequirements(args) &&
-      equal(workflow.inputs.review, reviewRequest(
-        repository, args.baseRef, ":working", path.join(directory, "requirements.md"),
-      )),
+      // A retained v1 attempt re-derives its v1 request; anything else must be this attempt's v2 request.
+      equal(workflow.inputs.review, taskReviewRequest(repository, args, directory,
+        workflow.inputs.review?.schema === "review.request/v1" ? "review.request/v1" : REVIEW_REQUEST_V2)),
     "Retained tool input mismatch",
   );
   const first = request.commands[0],

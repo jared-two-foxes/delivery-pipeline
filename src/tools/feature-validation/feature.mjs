@@ -264,7 +264,9 @@ export async function validateFeature(args, context = {}, options = {}) {
       reviewMs = reviewClock.elapsed();
       record.review = { ...review, requirementsDigest: digest(reviewScope(requirements, record.checks)) };
       await unchanged();
-      const unassessed = unverifiedRequirements(requirementIds(pre), review);
+      // Answers to the feature's other obligations are theirs alone, never a requirement's alternative spelling.
+      const unassessed = unverifiedRequirements(requirementIds(pre), review,
+        obligationsToAssess(reviewTasks, pre.obligations).map((o) => o.id));
       record.result = result(review.status === 'APPROVED' && featureObligationsVerified(reviewTasks, review) &&
         obligationsVerified({ deliveryContext: { obligations: pre.obligations } }, review) && !unassessed.length
         ? 'PASSED' : review.status === 'CHANGES_REQUESTED' ? 'NEEDS_DESIGN' : 'BLOCKED',

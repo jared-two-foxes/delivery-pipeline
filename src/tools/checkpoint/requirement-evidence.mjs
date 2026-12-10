@@ -14,7 +14,11 @@ import {
   requirementBinding,
   unverifiedRequirements,
   describeUnverifiedRequirements,
+  resolveRequirementAssessments,
+  reservedAssessmentIds,
 } from "../../lib/verification/requirements.mjs";
+import { effectiveReview, carriedAssessments, resumedCarriedAssessments } from "../../lib/verification/carry-forward.mjs";
+import { readEvidence } from "../../lib/evidence/store.mjs";
 
 const requireValue = (ok, message) => { if (!ok) throw new Error(message); };
 
@@ -23,6 +27,47 @@ async function scaffold(repository, params, options) {
   requireValue(response.ok, "Scaffold " + params.operation + " failed: " + response.message +
     (response.stderr ? " " + String(response.stderr).slice(0, 2000) : ""));
   return response.data;
+}
+
+/**
+ * The review an attempt's evidence is drawn from: its own review plus the assessments carried forward into it
+ * (see carry-forward.mjs). The carried set is re-derived from the previous attempt it names and must match what
+ * the attempt retained, so a receipt cannot claim a verification no authenticated review made. An attempt that
+ * resumed the previous attempt's review re-derives as that attempt's own carried set (resumedCarriedAssessments).
+ */
+async function authenticReview(repository, record) {
+  const review = record.result?.conductor?.review;
+  const carried = record.args?.reviewCarried;
+  if (!carried?.length) return review;
+  const { reviewCarried: _carried, ...args } = record.args;
+  const previous = await readEvidence(repository, args.previousAttempt);
+  // Receipts retained before carried assessments recorded `assessed_as` re-derive without it.
+  // A resumed attempt keeps the previous attempt's carried set, which must itself re-derive from its own previous.
+  if (args.reviewResumeFrom) await authenticReview(repository, previous);
+  const derived = args.reviewResumeFrom
+    ? resumedCarriedAssessments(previous, args)
+    : carriedAssessments(previous, args, record.before, record.featureInstanceId);
+  const withoutSpelling = derived.map(({ assessed_as: _spelling, ...rest }) => rest);
+  requireValue(
+    equal(derived, carried) || equal(withoutSpelling, carried),
+    "The attempt's carried-forward assessments do not re-derive from the previous attempt " + args.previousAttempt,
+  );
+  return effectiveReview(review, record.args);
+}
+
+/** The review an evidence artifact cites for one requirement: the review that verified it, even when carried. */
+function citedReview(review, obligationId, assessment, resolvedAs) {
+  // A carried assessment keeps the spelling the review that made it used.
+  const assessedAs = resolvedAs ?? (typeof assessment.assessed_as === "string" ? assessment.assessed_as : null);
+  return {
+    review_id: assessment.carried_from ?? review.review_id,
+    obligation_id: obligationId,
+    disposition: assessment.disposition,
+    evidence: assessment.evidence,
+    ...(assessedAs === null ? {} : { assessed_as: assessedAs }),
+    // A carried assessment also names the attempt review it was carried into.
+    ...(assessment.carried_from ? { carried_from: assessment.carried_from, carried_into: review.review_id } : {}),
+  };
 }
 
 /**
@@ -50,11 +95,13 @@ export async function plannedRequirementEvidence(repository, feature, record, re
       " (or another task's role, or the text, changed). The evidence cannot be bound to a mapping the review did not " +
       "see; run the task again: the next attempt reviews Scaffold's current requirements",
   );
-  const review = record.result?.conductor?.review;
-  const open = unverifiedRequirements(reviewed, review);
+  const review = await authenticReview(repository, record);
+  const reserved = reservedAssessmentIds(record.args?.deliveryContext);
+  const open = unverifiedRequirements(reviewed, review, reserved);
   requireValue(open.length === 0, describeUnverifiedRequirements(open));
+  const { byId } = resolveRequirementAssessments(reviewed, review, reserved);
   return current.flatMap((r) => {
-    const assessment = review.obligation_assessments.find((a) => a.obligation_id === requirementObligationId(r.id));
+    const { assessment, assessedAs } = byId.get(requirementObligationId(r.id));
     const binding = r.binding;
     return r.roles.map((role) => ({
       artifact: {
@@ -72,12 +119,8 @@ export async function plannedRequirementEvidence(repository, feature, record, re
         tree: record.after.tree,
         design,
         binding,
-        review: {
-          review_id: review.review_id,
-          obligation_id: assessment.obligation_id,
-          disposition: assessment.disposition,
-          evidence: assessment.evidence,
-        },
+        // Evidence always cites the canonical id; the reviewer's own spelling is kept only when it differed.
+        review: citedReview(review, requirementObligationId(r.id), assessment, assessedAs),
       },
       association: {
         feature_id: feature.id,
@@ -206,13 +249,19 @@ export async function planRebinding(repository, feature, view, authenticate) {
       skip("the completing receipt no longer authenticates: " + error.message); continue;
     }
     const reviewed = requiredRequirements(record.args?.deliveryContext).find((r) => r.requirement === entry.requirement);
-    const review = record.result?.conductor?.review;
-    if (!reviewed || !reviewed.roles.includes(entry.role) || unverifiedRequirements([reviewed], review).length) {
+    let review;
+    try {
+      review = await authenticReview(repository, record);
+    } catch (error) {
+      skip(error.message); continue;
+    }
+    const reserved = reservedAssessmentIds(record.args?.deliveryContext);
+    if (!reviewed || !reviewed.roles.includes(entry.role) || unverifiedRequirements([reviewed], review, reserved).length) {
       skip("the retained review did not verify this requirement in this role"); continue;
     }
-    const assessment = review.obligation_assessments.find((a) => a.obligation_id === requirementObligationId(entry.requirement));
-    plan.push({ entry, binding, holders: current, review: { review_id: review.review_id, obligation_id: assessment.obligation_id,
-      disposition: assessment.disposition, evidence: assessment.evidence } });
+    const { assessment, assessedAs } = resolveRequirementAssessments([reviewed], review, reserved).byId.get(reviewed.id);
+    plan.push({ entry, binding, holders: current,
+      review: citedReview(review, requirementObligationId(entry.requirement), assessment, assessedAs) });
   }
   return { plan, skipped };
 }

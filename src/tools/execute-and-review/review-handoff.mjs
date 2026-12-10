@@ -47,7 +47,7 @@ export async function prepareReviewHandoff(stage) {
   requireValue(runner.commands.length === stage.index && runner.commands.every(c => c.status === 'PASSED'),
     'Conductor verification prefix did not pass');
   const handoff = taskReviewHandoff(plan, runner, source);
-  requireValue(Buffer.byteLength(handoff.files[1][1], 'utf8') <= (plan.args.reviewContextMaxBytes ?? 200000),
+  requireValue(Buffer.byteLength(handoff.text, 'utf8') <= (plan.args.reviewContextMaxBytes ?? 200000),
     'Review criteria and authenticated check evidence exceed reviewContextMaxBytes; increase the allowance and continue');
   for (const [file, contents] of handoff.files)
     await writeFile(file, contents, { flag: 'wx', mode: 0o600 });

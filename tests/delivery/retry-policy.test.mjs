@@ -39,6 +39,45 @@ test('a failure after an APPROVED review is not a recurring review finding', () 
   assert.equal(stallDecision([1, 2, 3].map(n => record('review', n)).concat([4, 5].map(approved)), {}).reason, 'DIAGNOSIS_REQUIRED');
 });
 
+test('SA-701.1.4 unassessed-requirement blocks are never substantive, so verification-only retries cannot trip DIAGNOSIS_REQUIRED', () => {
+  const approvedMissing = n => ({ ...record('review', n), result: { status: 'BLOCKED', reason: 'REQUIREMENTS_UNASSESSED',
+    conductor: { phase: 'review', checks: [], review: { status: 'APPROVED', reason: 'REVIEW_COMPLETED', findings: [] } } } });
+  const stopped = n => ({ ...record('review', n), result: { status: 'BLOCKED', reason: 'REQUIREMENTS_UNASSESSED',
+    conductor: { phase: 'review', checks: [], review: { status: 'INDETERMINATE', reason: 'LIMIT_EXCEEDED', findings: [],
+      unanswered_obligations: ['requirement:R1'] } } } });
+  // A stop with no review at all (the reason alone) is not substantive either.
+  const bare = n => ({ ...record('review', n), result: { status: 'BLOCKED', reason: 'REQUIREMENTS_UNASSESSED' } });
+  for (const make of [approvedMissing, stopped, bare]) {
+    assert.ok(!['compile', 'format', 'lint', 'test', 'review_finding', 'executor_application', 'invocation']
+      .includes(failureObservation(make(1)).category), make.name);
+    assert.equal(stallDecision([1, 2, 3, 4].map(make), { input: '{"operations":[]}' }), null, make.name);
+  }
+  // A budget stop still asks for a revised budget before the retry.
+  assert.equal(infrastructureDecision([stopped(1)], 'env', 900000).reason, 'RESOURCE_PAUSED');
+});
+
+test('SA-701.1.4 a verification-only retry after an unassessed block is not held by earlier recurring failures', () => {
+  // Recurring test failures, then a corrective attempt that reaches review and leaves a requirement unassessed.
+  const corrected = { ...record('review', 4, 'fixed', 'b'), result: { status: 'BLOCKED', reason: 'REQUIREMENTS_UNASSESSED',
+    conductor: { phase: 'review', checks: [], review: { status: 'APPROVED', reason: 'REVIEW_COMPLETED', findings: [] } } } };
+  const history = [1, 2, 3].map(n => record('test', n)).concat([corrected]);
+  assert.equal(stallDecision([1, 2, 3].map(n => record('test', n)), { input: '{"operations":[]}' }).reason, 'DIAGNOSIS_REQUIRED');
+  assert.equal(stallDecision(history, { input: '{"operations":[]}' }), null);
+  // New operations are a source correction, so the recurring history still asks for a diagnosis.
+  assert.equal(stallDecision(history, { input: '{"operations":[{"type":"create_file"}]}' }).reason, 'DIAGNOSIS_REQUIRED');
+  // Only the latest attempt counts: an older unassessed block followed by a substantive failure does not exempt the retry.
+  assert.equal(stallDecision([corrected, ...[5, 6, 7].map(n => record('test', n))], { input: '{"operations":[]}' }).reason,
+    'DIAGNOSIS_REQUIRED');
+  // The resource pause still applies to a budget stop that left requirements unassessed.
+  const stopped = { ...corrected, result: { ...corrected.result, conductor: { phase: 'review', checks: [],
+    review: { status: 'INDETERMINATE', reason: 'BUDGET_EXHAUSTED', findings: [], unanswered_obligations: ['requirement:R1'] } } } };
+  assert.equal(infrastructureDecision([...history.slice(0, 3), stopped], 'env', 900000).reason, 'RESOURCE_PAUSED');
+  // So does a cancelled one, which the guidance tells callers to answer with a revised budget.
+  const cancelled = { ...stopped, result: { ...stopped.result, conductor: { ...stopped.result.conductor,
+    review: { ...stopped.result.conductor.review, reason: 'CANCELLED' } } } };
+  assert.equal(infrastructureDecision([cancelled], 'env', 900000).reason, 'RESOURCE_PAUSED');
+});
+
 test('infrastructure circuits require relevant repair and resource pauses retain their distinct reason', () => {
   const r = record('review', 1); r.result.conductor.review = { status: 'INDETERMINATE', reason: 'AUTHENTICATION_FAILURE' };
   assert.equal(infrastructureDecision([r], 'env', 1000000).reason, 'INFRASTRUCTURE_PAUSED');

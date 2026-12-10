@@ -11,6 +11,7 @@ import { git } from "../../src/lib/git/tree.mjs";
 import { FAILURE_CODES, NOT_FAILURE_CODES, describeCode } from "../../src/lib/failure/codes.mjs";
 import { exceptionEnvelope, failureEnvelope, isFailure, recordFailure } from "../../src/lib/failure/report.mjs";
 import { reportFailures } from "../../src/lib/failure/tool.mjs";
+import { requirementBlock } from "../../src/lib/verification/result.mjs";
 import { retainEvidence } from "../../src/lib/evidence/store.mjs";
 import { workDirectory } from "../../src/lib/git/workspace.mjs";
 import { ledgerFeature } from "../helpers/ledger-feature.mjs";
@@ -285,4 +286,97 @@ test("failure comes first in the tool result so a long body cannot hide the cont
   const text = out.content[0].text;
   assert.ok(text.indexOf(reference) < 2000);
   assert.equal(JSON.parse(text).previousAttempt, reference);
+});
+
+// SA-701.1.4 / 1.5: a required requirement the review left unassessed or unresolved is its own BLOCKED outcome.
+const requirementArgs = { deliveryContext: { contractItems: [
+  { id: "requirement:R1", requirement: "R1", text: "First", roles: ["contribute"] },
+  { id: "requirement:R2", requirement: "R2", text: "Second", roles: ["verify"] },
+  { id: "requirement:R3", requirement: "R3", text: "Elsewhere", roles: [] },
+] } };
+const verified = (id) => ({ obligation_id: id, disposition: "verified", evidence: "Inspected " + id });
+
+test("SA-701.1.4 an APPROVED review missing required assessments is REQUIREMENTS_UNASSESSED naming each id", () => {
+  const block = requirementBlock({ status: "APPROVED", obligation_assessments: [verified("requirement:R2")] }, requirementArgs);
+  assert.equal(block.reason, "REQUIREMENTS_UNASSESSED");
+  assert.deepEqual(block.ids, ["requirement:R1"]);
+  assert.match(block.message, /requirement:R1 \[not assessed\]/);
+  // An id naming no required requirement does not count; a recognisable bare id does (SA-701.1.1).
+  assert.deepEqual(requirementBlock({ status: "APPROVED", obligation_assessments: [verified("requirement:R9")] }, requirementArgs).ids,
+    ["requirement:R1", "requirement:R2"]);
+  assert.equal(requirementBlock({ status: "APPROVED", obligation_assessments: [verified("R1"), verified("requirement:R2")] }, requirementArgs), null);
+});
+
+test("SA-701.1.4 an INDETERMINATE v2 review with unanswered required ids is REQUIREMENTS_UNASSESSED", () => {
+  const block = requirementBlock({ status: "INDETERMINATE", reason: "LIMIT_EXCEEDED",
+    unanswered_obligations: ["finding-1", "requirement:R2", "requirement:R3", "requirement:R1"] }, requirementArgs);
+  // Only this task's required ids, in their order; a deferred requirement or a finding never counts.
+  assert.deepEqual(block, { reason: "REQUIREMENTS_UNASSESSED", ids: ["requirement:R1", "requirement:R2"], unresolved: [],
+    unassessed: ["requirement:R1", "requirement:R2"], message: block.message });
+  assert.match(block.message, /\(LIMIT_EXCEEDED\): requirement:R1, requirement:R2/);
+  // The message names the settings that govern the stop: turns and tool calls for a limit, wall clock and cost for a budget.
+  assert.match(block.message, /with a raised reviewMaxTurns or reviewMaxToolCalls$/);
+  const budget = requirementBlock({ status: "INDETERMINATE", reason: "BUDGET_EXHAUSTED",
+    unanswered_obligations: ["requirement:R1"] }, requirementArgs);
+  assert.match(budget.message, /\(BUDGET_EXHAUSTED\): requirement:R1\b.*with a raised reviewWallClockBudgetSecs or reviewMaxCostUsd/);
+  assert.doesNotMatch(budget.message, /reviewMaxTurns/);
+  const unassessedNext = failureEnvelope("execute_and_review", { status: "BLOCKED", reason: "REQUIREMENTS_UNASSESSED" }).next.join("\n");
+  assert.match(unassessedNext, /BUDGET_EXHAUSTED \(wall clock or cost\) needs reviewWallClockBudgetSecs or reviewMaxCostUsd/);
+  assert.match(unassessedNext, /LIMIT_EXCEEDED needs reviewMaxTurns or reviewMaxToolCalls/);
+  // A cancelled review is a resource stop too (RESOURCE_PAUSED until a budget is revised): say so.
+  const cancelled = requirementBlock({ status: "INDETERMINATE", reason: "CANCELLED",
+    unanswered_obligations: ["requirement:R1"] }, requirementArgs);
+  assert.match(cancelled.message, /\(CANCELLED\): requirement:R1\b.*with a raised review budget setting/);
+  assert.match(unassessedNext, /A CANCELLED review pauses the same way: revise a review budget setting/);
+  // A budget stop is judged on the answers it gave: required ids it never answered are named even when its
+  // unanswered list names only finding-/check- obligations, or is missing.
+  for (const unanswered of [["finding-1", "check-x"], undefined])
+    assert.deepEqual(requirementBlock({ status: "INDETERMINATE", reason: "LIMIT_EXCEEDED", unanswered_obligations: unanswered },
+      requirementArgs)?.ids, ["requirement:R1", "requirement:R2"]);
+  // A provider failure is not: without required ids in its list it keeps its own classification.
+  for (const unanswered of [["finding-1", "check-x"], undefined])
+    assert.equal(requirementBlock({ status: "INDETERMINATE", reason: "NETWORK_FAILURE", unanswered_obligations: unanswered }, requirementArgs), null);
+});
+
+test("SA-701.1.5 unresolved and not_applicable are REQUIREMENT_UNRESOLVED quoting the reviewer's bounded reason", () => {
+  for (const disposition of ["unresolved", "not_applicable"]) {
+    const block = requirementBlock({ status: "APPROVED", obligation_assessments: [
+      { obligation_id: "requirement:R1", disposition, evidence: "The parser still accepts \"x\"" }, verified("requirement:R2"),
+    ] }, requirementArgs);
+    assert.equal(block.reason, "REQUIREMENT_UNRESOLVED");
+    assert.deepEqual(block.ids, ["requirement:R1"]);
+    assert.ok(block.message.includes('requirement:R1 [' + disposition + ']: "The parser still accepts "x""'), block.message);
+  }
+  const long = requirementBlock({ status: "APPROVED", obligation_assessments: [
+    { obligation_id: "requirement:R1", disposition: "unresolved", evidence: "y".repeat(2000) }, verified("requirement:R2") ] }, requirementArgs);
+  assert.ok(long.message.includes('"' + "y".repeat(500) + '…"') && !long.message.includes("y".repeat(501)));
+});
+
+test("a mixed review names every affected id: unresolved takes the reason, the unassessed ones stay listed", () => {
+  const block = requirementBlock({ status: "APPROVED", obligation_assessments: [
+    { obligation_id: "requirement:R2", disposition: "unresolved", evidence: "Still broken" }] }, requirementArgs);
+  assert.equal(block.reason, "REQUIREMENT_UNRESOLVED");
+  assert.deepEqual(block.ids, ["requirement:R1", "requirement:R2"]);
+  assert.deepEqual(block.unresolved, ["requirement:R2"]);
+  assert.deepEqual(block.unassessed, ["requirement:R1"]);
+  assert.match(block.message, /requirement:R2 \[unresolved\]: "Still broken"\. Also not assessed: requirement:R1$/);
+});
+
+test("requirement blocks need required requirements and a review", () => {
+  assert.equal(requirementBlock({ status: "APPROVED", obligation_assessments: [] }, {}), null);
+  assert.equal(requirementBlock(undefined, requirementArgs), null);
+  assert.equal(requirementBlock({ status: "CHANGES_REQUESTED", obligation_assessments: [] }, requirementArgs), null);
+  assert.equal(requirementBlock({ status: "APPROVED", obligation_assessments: [verified("requirement:R1"), verified("requirement:R2")] }, requirementArgs), null);
+});
+
+test("an unassessed-requirement block offers a verification-only retry from the blocked attempt", () => {
+  const evidence = "sha256:" + "a".repeat(64);
+  const envelope = failureEnvelope("execute_and_review", { status: "BLOCKED", reason: "REQUIREMENTS_UNASSESSED",
+    message: "1 required requirement(s) ... requirement:R1", requirements: ["requirement:R1"], evidence: { reference: evidence } });
+  assert.equal(envelope.code, "REQUIREMENTS_UNASSESSED");
+  assert.equal(envelope.owner, "agent");
+  assert.deepEqual(envelope.continuation, { previousAttempt: evidence, input: '{"operations":[]}' });
+  assert.ok(envelope.next.some((step) => /operations.*not re-applied/.test(step) && /reused on the unchanged tree/.test(step)), JSON.stringify(envelope.next));
+  assert.match(failureEnvelope("execute_and_review", { status: "BLOCKED", reason: "REQUIREMENT_UNRESOLVED", message: "m" }).next.join(" "),
+    /quotes its reason/);
 });

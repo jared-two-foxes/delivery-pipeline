@@ -17,9 +17,10 @@ import { validateBinding } from "../../lib/delivery-state/binding.mjs";
 import { snapshot, baselineMismatch } from "../../lib/git/snapshot.mjs";
 import { readEvidence, retainEvidence } from "../../lib/evidence/store.mjs";
 import { stripInternalReviewArgs, withReviewCheckpoint } from "../../lib/review/checkpoint.mjs";
+import { carriedAssessments, attemptNormalisations, resumedCarriedAssessments } from "../../lib/verification/carry-forward.mjs";
 import { retainAttempt } from "../../lib/evidence/attempts.mjs";
 import { ensureWorkDirectory } from "../../lib/git/workspace.mjs";
-import { verificationFailure } from "../../lib/verification/result.mjs";
+import { verificationOutcome, requirementBlock } from "../../lib/verification/result.mjs";
 import { taskHasNoDelta } from "../../lib/verification/no-delta.mjs";
 import {
   readTaskHandoff,
@@ -608,6 +609,17 @@ export async function executeAndReview(args, context = {}, options = {}) {
         message: "Cannot continue the previous review: " + reviewArgs.problem + ". Nothing was applied; rerun without reviewResume to start the review over.",
       });
     args = reviewArgs.args;
+    // A verification-only retry over the previous attempt's unchanged tree and context keeps the requirement
+    // assessments that attempt's review verified, and asks this review only about the rest. A resumed review
+    // continues the previous attempt's conversation, which was asked exactly what that attempt did not carry, so
+    // it keeps exactly that attempt's carried set: the request, and so the resume identity, stay the same.
+    if (args.previousAttempt) {
+      const previousRecord = await readEvidence(repository, args.previousAttempt);
+      const carried = args.reviewResumeFrom
+        ? resumedCarriedAssessments(previousRecord, args)
+        : carriedAssessments(previousRecord, args, before, instanceId);
+      if (carried.length) args = { ...args, reviewCarried: carried };
+    }
     // Write intent before applying anything so a killed Pi session leaves the
     // original baseline, requirements and attempt count discoverable.
     const startedReference = await retainEvidence(repository, {
@@ -723,17 +735,28 @@ export async function executeAndReview(args, context = {}, options = {}) {
     });
     const after = await snapshot(repository);
     const unmet = result.status === "PASSED"
-      ? verificationFailure(result, args, { noDelta: taskHasNoDelta(repository, args.baseRef, after.tree) })
+      ? verificationOutcome(result, args, { noDelta: taskHasNoDelta(repository, args.baseRef, after.tree) })
       : null;
-    if (unmet !== null) {
+    if (unmet?.reason) {
+      // A required requirement the review left unassessed or unresolved: name the ids, not a generic gate failure.
+      result = outcome("BLOCKED", "EVIDENCE", {
+        repository, reason: unmet.reason, message: unmet.message, requirements: unmet.ids,
+        requirementDetail: { unresolved: unmet.unresolved, unassessed: unmet.unassessed }, conductor: result.conductor,
+      });
+    } else if (unmet !== null) {
       result = outcome("BLOCKED", "EVIDENCE", {
         repository,
         reason: "INCOMPLETE_VERIFICATION",
         message:
           "PASSED lacks successful execution, requested verification checks, an APPROVED independent review " +
-          "or the required assessments: " + unmet,
+          "or the required assessments: " + unmet.message,
         conductor: result.conductor,
       });
+    } else if (result.status === "BLOCKED" && !result.reason) {
+      // A review.request/v2 review that stopped without answering required requirements (SA-701.1.4).
+      const block = requirementBlock(result.conductor?.review, args);
+      if (block) result = { ...result, reason: block.reason, message: block.message, requirements: block.ids,
+          requirementDetail: { unresolved: block.unresolved, unassessed: block.unassessed } };
     }
     let reviewSnapshot = null;
     try {
@@ -776,6 +799,9 @@ export async function executeAndReview(args, context = {}, options = {}) {
         workflow: workflow ?? null,
         reviewSnapshot,
         result,
+        // Additive: how the review's requirement ids were matched to canonical ids (empty when all exact). Read
+        // from the reviewed result even when a later snapshot or HEAD check wrapped it in `actualResult`.
+        requirementNormalisations: attemptNormalisations(args, result),
       });
       return await finishDelivery({
         ...result,

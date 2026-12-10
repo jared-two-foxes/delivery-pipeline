@@ -56,19 +56,118 @@ export function requirementBinding(id, { contributors, verifiers }) {
 export const requirementItems = (context) => (context?.contractItems ?? []).filter((i) => typeof i.requirement === "string");
 /** Requirements this task must contribute to or verify: they need an explicit verified assessment. */
 export const requiredRequirements = (context) => requirementItems(context).filter((i) => i.roles?.length > 0);
+/**
+ * Ids of everything else a review of this context is asked to answer: its open and added obligations and its
+ * other contract items. An assessment that answers one of these exactly is that obligation's answer, so it can
+ * never also be read as a non-canonical spelling of a requirement (one answer is never credited twice).
+ */
+export const reservedAssessmentIds = (context) => [
+  ...(context?.obligations ?? []).map((o) => o.id),
+  ...(context?.contractItems ?? []).filter((i) => typeof i.requirement !== "string").map((i) => i.id),
+].filter((id) => typeof id === "string");
 /** Requirements visible to this task but assigned elsewhere: deferred, never satisfied here. */
 export const deferredRequirements = (context) => requirementItems(context).filter((i) => !i.roles?.length);
 
 /**
+ * Matching key for a requirement assessment id: trimmed, lower-cased, with an optional leading
+ * `requirement:` prefix (and whitespace around its colon) removed. Only used to recognise a reviewer's
+ * non-canonical spelling of a required id; stored ids and evidence always stay canonical.
+ */
+export function requirementMatchKey(id) {
+  if (typeof id !== "string") return null;
+  const key = id.trim().toLowerCase().replace(/^requirement\s*:\s*/, "").trim();
+  return key || null;
+}
+
+/**
+ * Resolve a review's assessments to the given requirement items (`{id: "requirement:<id>", requirement}`).
+ * An exact `obligation_id` match always wins. Otherwise an assessment whose id differs only by a missing
+ * `requirement:` prefix, letter case or surrounding whitespace resolves to an item, but only when its key
+ * matches exactly one item and exactly one remaining assessment, and no two items share the key. Only items
+ * whose id carries the `requirement:` prefix are ever normalised; any other id needs an exact match. An
+ * assessment that exactly answers one of the `reserved` ids (the other obligations the review was asked, see
+ * reservedAssessmentIds) belongs to that obligation and is never normalised. Anything else stays unresolved:
+ * nothing is guessed.
+ *
+ * Returns `{ byId: Map(canonical id -> {assessment, assessedAs}), normalisations }` where `assessedAs` is
+ * the reviewer's own id when it was normalised (null for an exact match) and each normalisation is
+ * `{requirement, canonical, assessed_as}`.
+ */
+export function resolveRequirementAssessments(items, review, reserved = []) {
+  const assessments = Array.isArray(review?.obligation_assessments) ? review.obligation_assessments : [];
+  const byId = new Map();
+  // Exact answers to other requested obligations are theirs, reserved before any requirement alias is resolved.
+  const others = new Set([...reserved].filter((id) => !items.some((item) => item.id === id)));
+  const consumed = new Set(assessments.filter((a) => others.has(a?.obligation_id)));
+  // Items claimed by more than one exact assessment: contested, so never resolved, not even by normalisation.
+  const contested = new Set();
+  for (const item of items) {
+    const exact = assessments.filter((a) => a?.obligation_id === item.id);
+    for (const a of exact) consumed.add(a);
+    if (exact.length === 1) byId.set(item.id, { assessment: exact[0], assessedAs: null });
+    else if (exact.length > 1) contested.add(item.id);
+  }
+  const keyed = (list, keyOf) => {
+    const map = new Map();
+    for (const value of list) {
+      const key = keyOf(value);
+      if (key === null) continue;
+      map.set(key, [...(map.get(key) ?? []), value]);
+    }
+    return map;
+  };
+  // Every item takes part in collision detection, matched or not, so two required ids that differ only
+  // by case can never be resolved by normalisation.
+  const itemsByKey = keyed(items, (item) => requirementMatchKey(item.id));
+  const assessmentsByKey = keyed(assessments.filter((a) => !consumed.has(a)), (a) => requirementMatchKey(a?.obligation_id));
+  const normalisations = [];
+  for (const item of items) {
+    if (byId.has(item.id) || contested.has(item.id) || !item.id.startsWith(REQUIREMENT_PREFIX)) continue;
+    const key = requirementMatchKey(item.id);
+    const holders = itemsByKey.get(key) ?? [];
+    const claims = assessmentsByKey.get(key) ?? [];
+    if (holders.length !== 1 || claims.length !== 1) continue;
+    const [assessment] = claims;
+    byId.set(item.id, { assessment, assessedAs: assessment.obligation_id });
+    normalisations.push({
+      requirement: item.requirement ?? item.id.slice(REQUIREMENT_PREFIX.length),
+      canonical: item.id,
+      assessed_as: assessment.obligation_id,
+    });
+  }
+  return { byId, normalisations };
+}
+
+/**
+ * The id normalisations an attempt's review needed for this task's required requirements ([] when none). An
+ * assessment carried forward from an earlier review (see carry-forward.mjs) keeps the spelling that review used
+ * in `assessed_as`, so a verification-only retry still records how the requirement was originally counted.
+ */
+export function requirementNormalisations(context, review) {
+  if (!context || !review) return [];
+  const items = requiredRequirements(context);
+  const { byId, normalisations } = resolveRequirementAssessments(items, review, reservedAssessmentIds(context));
+  const carried = items.flatMap((item) => {
+    const a = byId.get(item.id);
+    return a && a.assessedAs === null && text(a.assessment.assessed_as) && text(a.assessment.carried_from)
+      ? [{ requirement: item.requirement ?? item.id.slice(REQUIREMENT_PREFIX.length), canonical: item.id,
+          assessed_as: a.assessment.assessed_as, carried_from: a.assessment.carried_from }]
+      : [];
+  });
+  return [...normalisations, ...carried];
+}
+
+/**
  * Required requirement ids this review did not explicitly verify, with what the review said. Only a
  * `verified` assessment with evidence counts. `not_applicable` never waives required work (the mapping
- * is Scaffold's, not the reviewer's), and `unresolved`, a wrong id or no assessment leave it open.
+ * is Scaffold's, not the reviewer's), and `unresolved`, an unrecognisable or ambiguous id or no
+ * assessment leave it open. A recognisable non-canonical id is resolved by resolveRequirementAssessments.
  */
-export function unverifiedRequirements(items, review) {
-  const assessments = review?.obligation_assessments ?? [];
+export function unverifiedRequirements(items, review, reserved = []) {
+  const { byId } = resolveRequirementAssessments(items, review, reserved);
   return items
     .map((item) => {
-      const a = assessments.find((x) => x.obligation_id === item.id);
+      const a = byId.get(item.id)?.assessment;
       return {
         id: item.id,
         requirement: item.requirement,
@@ -83,7 +182,7 @@ export function unverifiedRequirements(items, review) {
 export function describeUnverifiedRequirements(open) {
   return open.length + " required requirement(s) not independently verified by this review: " +
     open.map((r) => r.id + " [" + r.assessed + "]").join(", ") +
-    ". Each needs an obligation_assessments entry with that exact id, disposition `verified` and concrete " +
+    ". Each needs an obligation_assessments entry whose obligation_id is that exact id (including the `requirement:` prefix), disposition `verified` and concrete " +
     "evidence; `not_applicable` cannot waive required work. If the requirement truly belongs to another task, " +
     "correct the mapping through the issue design instead";
 }

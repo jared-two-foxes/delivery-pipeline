@@ -24,7 +24,8 @@ import { normalizeWorkflow } from "../../lib/verification/workflow.mjs";
 import { snapshot } from "../../lib/git/snapshot.mjs";
 import { retainEvidence, readEvidence } from "../../lib/evidence/store.mjs";
 import { retainAttempt, taskReceipts } from "../../lib/evidence/attempts.mjs";
-import { verificationFailure } from "../../lib/verification/result.mjs";
+import { verificationFailure, verificationOutcome, requirementBlock } from "../../lib/verification/result.mjs";
+import { attemptNormalisations } from "../../lib/verification/carry-forward.mjs";
 import { taskHasNoDelta } from "../../lib/verification/no-delta.mjs";
 import { requireFeatureAuthorization } from "../scaffold/feature-authorization.mjs";
 import { assertLatestAttempt } from "../../lib/verification/attempt-chain.mjs";
@@ -455,6 +456,8 @@ export async function sealVerification(plan) {
       result: verified,
       producer: "pi.command-receipts/v2",
       deliveryRequest: plan.deliveryRequest,
+      // Additive: how the review's requirement ids were matched to canonical ids (empty when all exact).
+      requirementNormalisations: attemptNormalisations(plan.args, { conductor }),
     };
     const reference = await retainAttempt(plan.repository, record);
     await writeFile(
@@ -692,17 +695,26 @@ export async function runPipeline(meta, feature, context, options = {}) {
         // verification rule the commit stage applies explains the refusal; otherwise report the runner error.
         let unmet = null;
         try {
-          unmet = verificationFailure(outcome, plan.args, {
+          unmet = verificationOutcome(outcome, plan.args, {
             noDelta: taskHasNoDelta(plan.repository, plan.args.baseRef, (await snapshot(plan.repository)).tree),
           });
         } catch {}
-        outcome = result("BLOCKED", "EVIDENCE", {
-          reason: "COMMIT_GATE_FAILED",
-          message: unmet
-            ? "The commit gate refused the reviewed result: " + unmet
-            : runner.error ?? "Commit verification receipt was not retained",
-          conductor,
-        });
+        // A required requirement the review left unassessed or unresolved is named as such, not as a commit failure.
+        outcome = unmet?.reason
+          ? result("BLOCKED", "EVIDENCE", { reason: unmet.reason, message: unmet.message, requirements: unmet.ids,
+            requirementDetail: { unresolved: unmet.unresolved, unassessed: unmet.unassessed }, conductor })
+          : result("BLOCKED", "EVIDENCE", {
+            reason: "COMMIT_GATE_FAILED",
+            message: unmet
+              ? "The commit gate refused the reviewed result: " + unmet.message
+              : runner.error ?? "Commit verification receipt was not retained",
+            conductor,
+          });
+      } else if (outcome.status === "BLOCKED" && !outcome.reason) {
+        // A review.request/v2 review that stopped without answering required requirements (SA-701.1.4).
+        const block = requirementBlock(conductor.review, plan.args);
+        if (block) outcome = { ...outcome, reason: block.reason, message: block.message, requirements: block.ids,
+          requirementDetail: { unresolved: block.unresolved, unassessed: block.unassessed } };
       }
     } catch (error) {
       outcome = result("BLOCKED", "CONDUCTOR", {
@@ -739,6 +751,7 @@ export async function runPipeline(meta, feature, context, options = {}) {
         .then(JSON.parse)
         .catch(() => null),
       result: outcome,
+      requirementNormalisations: attemptNormalisations(meta.args, outcome),
     });
     // A small stable file: the continuation handle survives even when the tool result is large or lost.
     await writeFile(

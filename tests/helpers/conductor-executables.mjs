@@ -59,15 +59,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 const args = process.argv.slice(2), value = flag => args[args.indexOf(flag) + 1];
 const request = JSON.parse(fs.readFileSync(value('--request'), 'utf8'));
-if (request.schema !== 'review.request/v1' || (request.head_ref !== ':working' && !/^[a-f0-9]{40}$/.test(request.head_ref)) ||
-  (process.env.EXPECTED_REVIEW_REQUIREMENTS !== '*' && !fs.readFileSync(request.requirements, 'utf8').includes(
+const v2 = request.schema === 'review.request/v2';
+const reviewText = v2 ? request.context : fs.readFileSync(request.requirements, 'utf8');
+if (!['review.request/v1', 'review.request/v2'].includes(request.schema) ||
+  (v2 && (!Array.isArray(request.obligations) || 'requirements' in request)) ||
+  (request.head_ref !== ':working' && !/^[a-f0-9]{40}$/.test(request.head_ref)) ||
+  (process.env.EXPECTED_REVIEW_REQUIREMENTS !== '*' && !reviewText.includes(
     process.env.EXPECTED_REVIEW_REQUIREMENTS ?? 'Complete immutable review requirements'))) throw Error('review contract');
 fs.appendFileSync('.git/trace', 'review\\n');
+if (process.env.REVIEW_FIXTURE_REQUEST_LOG) fs.appendFileSync(process.env.REVIEW_FIXTURE_REQUEST_LOG, JSON.stringify(request) + '\\n');
 if (process.env.REVIEW_FIXTURE_TERMINAL_LOCK) fs.writeFileSync(path.join(path.dirname(value('--request')), 'terminal.lock'), 'owned claim');
 if (process.env.REVIEW_FIXTURE_LOCK) fs.writeFileSync('.git/index.lock', 'existing lock');
 if (process.env.REVIEW_FIXTURE_DRIFT) fs.writeFileSync('source.txt', 'unreviewed drift');
 const status = process.env.REVIEW_FIXTURE_STATUS;
-const requirements = fs.readFileSync(request.requirements, 'utf8');
+const requirements = reviewText;
 const contextLine = requirements.split('\\n').find(l => l.startsWith('{"design":'));
 const context = contextLine ? JSON.parse(contextLine) : null;
 const featureRequirementsLine = requirements.split('\\n').find(l => l.startsWith('Requirement obligations: '));
@@ -91,16 +96,48 @@ const obligation_assessments = obligations.filter(o => o.status !== 'independent
         evidence: check ? 'Passing command receipt ' + check.commandReceiptSha256 : 'No passing retry evidence' };
     }
     return { obligation_id: o.id, disposition: 'verified', evidence: 'Independent fixture inspected source and regression output' };
-  }).concat(process.env.REVIEW_FIXTURE_SKIP_REQUIREMENTS ? [] : (context?.requirements ?? featureRequirements).map(r => ({
-    obligation_id: process.env.REVIEW_FIXTURE_REQUIREMENT_ID ?? r.id, disposition: process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION ?? 'verified',
+  }).concat(process.env.REVIEW_FIXTURE_SKIP_REQUIREMENTS ? [] : (context?.requirements ?? featureRequirements)
+    // Leave out the named ids, and with OBLIGATIONS_ONLY assess a requirement only when the v2 request asks for it.
+    .filter(r => !(process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS ?? '').split(',').includes(r.id))
+    .filter(r => !(v2 && process.env.REVIEW_FIXTURE_OBLIGATIONS_ONLY) || request.obligations.some(o => o.id === r.id))
+    .map(r => ({
+    // REVIEW_FIXTURE_SPELL: comma-separated canonical=spelled pairs, answering only those ids under another spelling.
+    obligation_id: process.env.REVIEW_FIXTURE_REQUIREMENT_ID ?? Object.fromEntries((process.env.REVIEW_FIXTURE_SPELL ?? '')
+      .split(',').filter(Boolean).map(p => p.split('=')))[r.id] ?? r.id,
+    disposition: process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION ?? 'verified',
     evidence: process.env.REVIEW_FIXTURE_REQUIREMENT_EVIDENCE ?? 'Independent fixture inspected the change against ' + r.id })));
+// Like review-cli's completion gate on review.request/v2 (SA-700): a completion that leaves an obligation id
+// without exactly one entry is rejected inside the review, and the model completes again with the missing
+// answers. The rejection is traced so tests can see the gate caught it before any result was returned.
+if (v2 && process.env.REVIEW_FIXTURE_V2_GATE && status !== 'INDETERMINATE') {
+  const missing = request.obligations.map(o => o.id).filter(id => !obligation_assessments.some(a => a.obligation_id === id));
+  if (missing.length) {
+    fs.appendFileSync('.git/trace', 'completion-rejected ' + missing.join(',') + '\\n');
+    for (const id of missing) obligation_assessments.push({ obligation_id: id, disposition: 'verified',
+      evidence: 'Answered after the completion gate rejected the first completion for ' + id });
+  }
+}
+// Like review-cli's checkpoints: a review given --resume-from continues only a checkpoint saved under the same
+// --resume-identity, and with REVIEW_FIXTURE_CHECKPOINT a review that stops leaves a resumable checkpoint bound
+// to its own identity. Resumes are traced so tests can see the conversation continued.
+const identity = args.includes('--resume-identity') ? value('--resume-identity') : null;
+if (args.includes('--resume-from')) {
+  const saved = JSON.parse(fs.readFileSync(value('--resume-from'), 'utf8'));
+  if (saved.resume_identity !== identity) throw Error('review-cli refuses to resume a different request');
+  fs.appendFileSync('.git/trace', 'resumed\\n');
+}
+if (process.env.REVIEW_FIXTURE_CHECKPOINT && status === 'INDETERMINATE' && args.includes('--checkpoint'))
+  fs.writeFileSync(value('--checkpoint'), JSON.stringify({ version: 1, stopped_by: 'kernel.session_limit_exceeded',
+    progress: { turns: 20 }, resume_identity: identity }));
 if (process.env.REVIEW_FIXTURE_MALFORMED) { console.log('{invalid JSON'); process.exit(0); }
 if (process.env.REVIEW_FIXTURE_TAMPER) {
   const file = path.join(path.dirname(value('--request')), '0.receipt.json');
   const receipt = JSON.parse(fs.readFileSync(file, 'utf8')); receipt.program = 'unverified-command'; fs.writeFileSync(file, JSON.stringify(receipt));
 }
-console.log(JSON.stringify({ schema: 'review.result/v1', status, review_id: 'external-review',
+console.log(JSON.stringify({ schema: 'review.result/v1', status, review_id: process.env.REVIEW_FIXTURE_REVIEW_ID ?? 'external-review',
   reason: status === 'INDETERMINATE' ? (process.env.REVIEW_FIXTURE_REASON ?? 'BUDGET_EXHAUSTED') : 'REVIEW_COMPLETED', obligation_assessments, completed_at: '2026-11-01T00:00:00Z',
+  // Like review-cli on review.request/v2 when it stops before answering: every requested obligation is unanswered.
+  ...(v2 && status === 'INDETERMINATE' && process.env.REVIEW_FIXTURE_UNANSWERED ? { unanswered_obligations: request.obligations.map(o => o.id) } : {}),
   findings: status === 'CHANGES_REQUESTED' ? [{ severity: 'high', blocking: true, message: 'Correct the edge case' }] : [],
   padding: 'x'.repeat(40000) }));
 process.exitCode = { APPROVED: 0, CHANGES_REQUESTED: 1, INDETERMINATE: 3 }[status];

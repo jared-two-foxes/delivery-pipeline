@@ -1,4 +1,5 @@
 import { hash } from "../delivery-state/context-digest.mjs";
+import { requiredRequirements } from "./requirements.mjs";
 const text = v => typeof v === "string" && v.trim() && !v.includes("\0");
 export function findingObligations(records) {
   const found = new Map();
@@ -89,4 +90,29 @@ export function unverifiedObligations(args, review, { deferNotApplicable = false
 
 export function obligationsVerified(args, review) {
   return unverifiedObligations(args, review).length === 0;
+}
+
+/**
+ * The enforced items of a task review, as `review.request/v2` obligations `[{id, question}]`: every canonical
+ * `requirement:` id this task contributes to or verifies, then every open dynamic obligation (`finding-`,
+ * `check-`, `amendment-` and added ones) that no approved amendment replaces. Requirements held by other
+ * tasks stay context only, and so do requirements carried forward from a previous review (`args.reviewCarried`,
+ * see carry-forward.mjs). The order is deterministic, so retained requests re-derive exactly.
+ */
+export function reviewObligations(args) {
+  const context = args?.deliveryContext;
+  if (!context) return [];
+  // Requirements a previous review of this same tree and context already verified (carry-forward on a
+  // verification-only retry) are not asked again. The context still states them, and the review is not narrowed.
+  const carried = new Set((args.reviewCarried ?? []).map((a) => a.obligation_id));
+  const requirements = requiredRequirements(context).filter((r) => !carried.has(r.id)).map((r) => ({
+    id: r.id,
+    question: "Does this change satisfy the requirement (this task's roles: " + [...r.roles].sort().join(", ") +
+      ")? " + r.text,
+  }));
+  const open = (context.obligations ?? [])
+    .filter((o) => o.status !== "independently_verified" &&
+      !(context.amendments ?? []).some((a) => a.ids.includes(o.id)))
+    .map((o) => ({ id: o.id, question: "Is this obligation resolved by the change under review? " + o.text }));
+  return [...requirements, ...open];
 }
