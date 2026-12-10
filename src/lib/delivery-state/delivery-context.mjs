@@ -10,6 +10,7 @@ import {
   requiredRequirements,
   deferredRequirements,
 } from "../verification/requirements.mjs";
+import { featureItems } from "../verification/feature-ownership.mjs";
 const requireValue = (ok, message) => {
   if (!ok) throw new Error(message);
 };
@@ -88,10 +89,12 @@ export function deliveryContractItems(feature, issue, task, requirements) {
     ids.add(r.id);
   }
   const item = (kind, value) => ({ id: kind + "-" + hash(value).slice(0, 16), text: value });
+  // Feature objective and constraint ids come from the ownership model, so both always name the same items.
+  const [objective, ...constraints] = featureItems(feature).map(({ id, text }) => ({ id, text }));
   return [
-    item("feature_objective", feature.objective),
+    objective,
     ...requirementContractItems(requirements),
-    ...(feature.constraints ?? []).map((v, i) => item("feature_constraint_" + i, v)),
+    ...constraints,
     ...issue.acceptance_criteria.map((v, i) => item("issue_criterion_" + task.taskId + "_" + i, v)),
     ...(issue.constraints ?? []).map((v, i) => item("issue_constraint_" + task.taskId + "_" + i, v)),
   ];
