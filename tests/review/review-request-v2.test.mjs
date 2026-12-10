@@ -35,7 +35,8 @@ test("SA-701.1.3 obligations are the task's required requirements and open oblig
 });
 
 test("a v2 request carries inline context and validated obligations, never a requirements path", () => {
-  const request = reviewRequestV2("/repo", "a".repeat(40), ":working", "Context text", [{ id: "x", question: "q?", extra: 1 }]);
+  const request = reviewRequestV2({ repository: "/repo", base: "a".repeat(40), head: ":working", context: "Context text",
+    obligations: [{ id: "x", question: "q?", extra: 1 }] });
   assert.deepEqual(request, {
     schema: REVIEW_REQUEST_V2, repository_path: "/repo", base_ref: "a".repeat(40), head_ref: ":working",
     context: "Context text", obligations: [{ id: "x", question: "q?" }],
@@ -44,12 +45,14 @@ test("a v2 request carries inline context and validated obligations, never a req
   for (const [ctx, obligations] of [
     ["", []], ["  ", []], ["a\0b", []], ["c", null], ["c", [{ id: "", question: "q" }]],
     ["c", [{ id: "x", question: " " }]], ["c", [{ id: "x", question: "q" }, { id: "x", question: "r" }]],
-  ]) assert.throws(() => reviewRequestV2("/repo", "b", ":working", ctx, obligations), /Review (context|obligations)/);
+  ]) assert.throws(() => reviewRequestV2({ repository: "/repo", base: "b", head: ":working", context: ctx, obligations }),
+    /Review (context|obligations)/);
 });
 
 test("a v2 review step hands review-cli only the request file", () => {
   const settings = { model: "m", budget: 1, turns: 2, limits: [] };
-  const v2 = reviewStep("/r.json", reviewRequestV2("/repo", "b", ":working", "c", []), "c", settings, { program: "p" });
+  const v2 = reviewStep("/r.json", reviewRequestV2({ repository: "/repo", base: "b", head: ":working", context: "c", obligations: [] }),
+    "c", settings, { program: "p" });
   const v1 = reviewStep("/r.json", { requirements: "/q.md" }, "c", settings, { program: "p" });
   assert.deepEqual(v2.files.map(([file]) => file), ["/r.json"]);
   assert.deepEqual(v1.files.map(([file]) => file), ["/r.json", "/q.md"]);

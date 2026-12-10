@@ -8,6 +8,8 @@ const A = "agent", U = "user", B = "bug";
 
 export const FAILURE_CODES = {
   // Verification and review (execute_and_review)
+  REQUIREMENTS_UNASSESSED: { owner: A, next: ["The review left the named required requirements unassessed; the source is not at fault. Retry verification only: {\"operations\":[]} with previousAttempt = this attempt. Operations are not re-applied; check results are reused on the unchanged tree where stage reuse allows.", "If the review stopped on a limit, the retry must also raise the exhausted budget or it stays RESOURCE_PAUSED: LIMIT_EXCEEDED needs reviewMaxTurns or reviewMaxToolCalls; BUDGET_EXHAUSTED (wall clock or cost) needs reviewWallClockBudgetSecs or reviewMaxCostUsd.", "reviewResume: true is only an optional addition to that retry when a checkpoint exists."] },
+  REQUIREMENT_UNRESOLVED: { owner: A, next: ["The reviewer assessed a required requirement unresolved or not_applicable; message quotes its reason. Fix what it describes and continue with previousAttempt, or correct the mapping through the issue design if the requirement belongs elsewhere."] },
   INCOMPLETE_VERIFICATION: { owner: A, next: ["Rerun the unchanged checks and review; PASSED needs successful execution, every requested check and an APPROVED independent review."] },
   REVIEW_SNAPSHOT_CHANGED: { owner: A, next: ["Source or index changed during the independent review. Do not edit files while it runs; continue with previousAttempt to rerun it."] },
   DIAGNOSIS_REQUIRED: { owner: A, next: ["The same failure keeps recurring. Record a concrete diagnosis with contextUpdates (kind: diagnose) and change the correction or plan before continuing."] },

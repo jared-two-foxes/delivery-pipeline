@@ -74,7 +74,8 @@ export function requirementMatchKey(id) {
  * Resolve a review's assessments to the given requirement items (`{id: "requirement:<id>", requirement}`).
  * An exact `obligation_id` match always wins. Otherwise an assessment whose id differs only by a missing
  * `requirement:` prefix, letter case or surrounding whitespace resolves to an item, but only when its key
- * matches exactly one item and exactly one remaining assessment, and no two items share the key. Anything
+ * matches exactly one item and exactly one remaining assessment, and no two items share the key. Only items
+ * whose id carries the `requirement:` prefix are ever normalised; any other id needs an exact match. Anything
  * else stays unresolved: nothing is guessed.
  *
  * Returns `{ byId: Map(canonical id -> {assessment, assessedAs}), normalisations }` where `assessedAs` is
@@ -108,7 +109,7 @@ export function resolveRequirementAssessments(items, review) {
   const assessmentsByKey = keyed(assessments.filter((a) => !consumed.has(a)), (a) => requirementMatchKey(a?.obligation_id));
   const normalisations = [];
   for (const item of items) {
-    if (byId.has(item.id) || contested.has(item.id)) continue;
+    if (byId.has(item.id) || contested.has(item.id) || !item.id.startsWith(REQUIREMENT_PREFIX)) continue;
     const key = requirementMatchKey(item.id);
     const holders = itemsByKey.get(key) ?? [];
     const claims = assessmentsByKey.get(key) ?? [];

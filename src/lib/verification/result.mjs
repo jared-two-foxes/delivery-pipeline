@@ -3,6 +3,7 @@ import {
   requiredRequirements,
   unverifiedRequirements,
   describeUnverifiedRequirements,
+  resolveRequirementAssessments,
 } from "./requirements.mjs";
 import { verificationChecks } from "./checks.mjs";
 import { authenticNormalized } from "./workflow.mjs";
@@ -13,45 +14,116 @@ import { authenticNormalized } from "./workflow.mjs";
 // With `noDelta` (the task changed nothing relative to its base) open obligations are not required to be
 // verified by this task-level review: they stay open on the task, so final feature validation still must
 // verify every one of them before anything passes.
-export function verificationFailure(result, args, { noDelta = false } = {}) {
+export function verificationFailure(result, args, options) {
+  return verificationOutcome(result, args, options)?.message ?? null;
+}
+
+// The review settings that govern each budget stop: a retry must raise one of them or stay RESOURCE_PAUSED.
+const EXHAUSTED_BUDGET = {
+  LIMIT_EXCEEDED: "reviewMaxTurns or reviewMaxToolCalls",
+  BUDGET_EXHAUSTED: "reviewWallClockBudgetSecs or reviewMaxCostUsd (wall clock or cost)",
+};
+
+// The longest reviewer reason quoted in a REQUIREMENT_UNRESOLVED message.
+const QUOTED_EVIDENCE_LIMIT = 500;
+const quote = (text) => {
+  const t = String(text ?? "").trim();
+  return '"' + (t.length > QUOTED_EVIDENCE_LIMIT ? t.slice(0, QUOTED_EVIDENCE_LIMIT) + "…" : t) + '"';
+};
+
+/**
+ * The requirement-specific block a task review leaves, or null. Only required `requirement:` ids count:
+ * - REQUIREMENTS_UNASSESSED: an APPROVED review (after id resolution) or a review.request/v2 INDETERMINATE
+ *   review (`unanswered_obligations`) left these ids without an assessment. Nothing in the source is wrong;
+ *   a verification-only retry answers them.
+ * - REQUIREMENT_UNRESOLVED: an APPROVED review assessed one of them `unresolved` or `not_applicable`; the
+ *   message quotes the reviewer's own reason. When others are also unassessed, this reason wins (a
+ *   verification-only retry cannot settle it), and the message and `unassessed` still name them.
+ * Returns `{reason, ids, unresolved, unassessed, message}`: `ids` is every affected canonical `requirement:<id>`,
+ * `unresolved` and `unassessed` split them by kind.
+ */
+export function requirementBlock(review, args) {
+  const items = requiredRequirements(args?.deliveryContext);
+  if (!items.length || !review) return null;
+  if (review.status === "INDETERMINATE") {
+    const unanswered = new Set(Array.isArray(review.unanswered_obligations) ? review.unanswered_obligations : []);
+    const ids = items.filter((i) => unanswered.has(i.id)).map((i) => i.id);
+    return ids.length ? {
+      reason: "REQUIREMENTS_UNASSESSED",
+      ids,
+      unresolved: [],
+      unassessed: ids,
+      message: ids.length + " required requirement(s) not assessed before the independent review stopped (" +
+        review.reason + "): " + ids.join(", ") + ". The source is unchanged by this; a verification-only retry " +
+        "asks for them again" + (EXHAUSTED_BUDGET[review.reason] ? ", with a raised " + EXHAUSTED_BUDGET[review.reason] : ""),
+    } : null;
+  }
+  if (review.status !== "APPROVED") return null;
+  const open = unverifiedRequirements(items, review);
+  if (!open.length) return null;
+  const legitimate = open.filter((r) => r.assessed === "unresolved" || r.assessed === "not_applicable");
+  const unassessed = open.filter((r) => !legitimate.includes(r)).map((r) => r.id);
+  const ids = open.map((r) => r.id);
+  if (!legitimate.length)
+    return { reason: "REQUIREMENTS_UNASSESSED", ids, unresolved: [], unassessed, message: describeUnverifiedRequirements(open) };
+  const { byId } = resolveRequirementAssessments(items, review);
+  return {
+    reason: "REQUIREMENT_UNRESOLVED",
+    ids,
+    unresolved: legitimate.map((r) => r.id),
+    unassessed,
+    message: describeUnverifiedRequirements(open) + ". The reviewer's reasons: " +
+      legitimate.map((r) => r.id + " [" + r.assessed + "]: " + quote(byId.get(r.id)?.assessment?.evidence)).join("; ") +
+      (unassessed.length ? ". Also not assessed: " + unassessed.join(", ") : ""),
+  };
+}
+
+/**
+ * verificationFailure as a structured outcome: `{reason, ids, message}` (plus requirementBlock's `unresolved` and
+ * `unassessed`), or null when nothing is unmet. `reason`
+ * is a requirementBlock reason when the unmet precondition is a required requirement, otherwise null (the caller
+ * keeps its own generic code).
+ */
+export function verificationOutcome(result, args, { noDelta = false } = {}) {
+  const generic = (message) => ({ reason: null, ids: [], message });
   let checks;
   try {
     checks = verificationChecks(args);
   } catch (error) {
-    return "verification checks are invalid: " + error.message;
+    return generic("verification checks are invalid: " + error.message);
   }
   const c = result?.conductor;
-  if (result?.status !== "PASSED") return "result status is " + result?.status + ", not PASSED";
-  if (c?.schema !== "pi.conductor-result/v1") return "no pi.conductor-result/v1 in the result";
+  if (result?.status !== "PASSED") return generic("result status is " + result?.status + ", not PASSED");
+  if (c?.schema !== "pi.conductor-result/v1") return generic("no pi.conductor-result/v1 in the result");
   if (!authenticNormalized(c))
-    return "the retained Conductor result does not re-derive from its own request, receipts and tool outputs";
-  if (c.status !== "PASSED") return "Conductor status is " + c.status + ", not PASSED";
-  if (c.phase !== "review") return "Conductor stopped in phase " + c.phase + ", before review";
-  if (c.error) return "Conductor reported an error: " + JSON.stringify(c.error).slice(0, 300);
-  if (c.execution?.success !== true) return "Executor did not report success";
+    return generic("the retained Conductor result does not re-derive from its own request, receipts and tool outputs");
+  if (c.status !== "PASSED") return generic("Conductor status is " + c.status + ", not PASSED");
+  if (c.phase !== "review") return generic("Conductor stopped in phase " + c.phase + ", before review");
+  if (c.error) return generic("Conductor reported an error: " + JSON.stringify(c.error).slice(0, 300));
+  if (c.execution?.success !== true) return generic("Executor did not report success");
   if (!Array.isArray(c.checks) || c.checks.length !== checks.length)
-    return "the receipt has " + (c.checks?.length ?? 0) + " check results but the verification plan has " +
-      checks.length + " (" + checks.map((k) => k.name).join(", ") + ")";
+    return generic("the receipt has " + (c.checks?.length ?? 0) + " check results but the verification plan has " +
+      checks.length + " (" + checks.map((k) => k.name).join(", ") + ")");
   for (const [index, check] of checks.entries()) {
     const got = c.checks[index];
     if (got?.name !== check.name)
-      return "check " + index + " is " + got?.name + " in the receipt but " + check.name + " in the plan";
-    if (got.status !== "PASSED") return 'check "' + check.name + '" status is ' + got.status;
+      return generic("check " + index + " is " + got?.name + " in the receipt but " + check.name + " in the plan");
+    if (got.status !== "PASSED") return generic('check "' + check.name + '" status is ' + got.status);
     if (!check.successCondition && got.exit_code !== 0)
-      return 'check "' + check.name + '" exited ' + got.exit_code;
+      return generic('check "' + check.name + '" exited ' + got.exit_code);
   }
-  if (c.review?.status !== "APPROVED") return "review status is " + c.review?.status + ", not APPROVED";
+  if (c.review?.status !== "APPROVED") return generic("review status is " + c.review?.status + ", not APPROVED");
   // Canonical requirements this task contributes to or verifies need an explicit verified assessment in
   // THIS review, even without a source delta: the evidence Scaffold records cites this passing attempt.
-  const requirements = unverifiedRequirements(requiredRequirements(args?.deliveryContext), c.review);
-  if (requirements.length) return describeUnverifiedRequirements(requirements);
+  const block = requirementBlock(c.review, args);
+  if (block) return block;
   if (!noDelta) {
     const open = unverifiedObligations(args ?? {}, c.review, { deferNotApplicable: true });
     if (open.length)
-      return open.length + " open obligation(s) not resolved by this review (a `verified` assessment with evidence, " +
+      return generic(open.length + " open obligation(s) not resolved by this review (a `verified` assessment with evidence, " +
         "a `not_applicable` one with evidence that defers it to feature validation, or an approved amendment " +
         "naming the id): " +
-        open.map((o) => o.id + " [" + o.assessed + "]").join(", ");
+        open.map((o) => o.id + " [" + o.assessed + "]").join(", "));
   }
   return null;
 }

@@ -105,6 +105,8 @@ if (process.env.REVIEW_FIXTURE_TAMPER) {
 }
 console.log(JSON.stringify({ schema: 'review.result/v1', status, review_id: 'external-review',
   reason: status === 'INDETERMINATE' ? (process.env.REVIEW_FIXTURE_REASON ?? 'BUDGET_EXHAUSTED') : 'REVIEW_COMPLETED', obligation_assessments, completed_at: '2026-11-01T00:00:00Z',
+  // Like review-cli on review.request/v2 when it stops before answering: every requested obligation is unanswered.
+  ...(v2 && status === 'INDETERMINATE' && process.env.REVIEW_FIXTURE_UNANSWERED ? { unanswered_obligations: request.obligations.map(o => o.id) } : {}),
   findings: status === 'CHANGES_REQUESTED' ? [{ severity: 'high', blocking: true, message: 'Correct the edge case' }] : [],
   padding: 'x'.repeat(40000) }));
 process.exitCode = { APPROVED: 0, CHANGES_REQUESTED: 1, INDETERMINATE: 3 }[status];

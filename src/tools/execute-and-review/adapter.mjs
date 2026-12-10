@@ -19,7 +19,7 @@ import { readEvidence, retainEvidence } from "../../lib/evidence/store.mjs";
 import { stripInternalReviewArgs, withReviewCheckpoint } from "../../lib/review/checkpoint.mjs";
 import { retainAttempt } from "../../lib/evidence/attempts.mjs";
 import { ensureWorkDirectory } from "../../lib/git/workspace.mjs";
-import { verificationFailure } from "../../lib/verification/result.mjs";
+import { verificationOutcome, requirementBlock } from "../../lib/verification/result.mjs";
 import { requirementNormalisations } from "../../lib/verification/requirements.mjs";
 import { taskHasNoDelta } from "../../lib/verification/no-delta.mjs";
 import {
@@ -724,17 +724,28 @@ export async function executeAndReview(args, context = {}, options = {}) {
     });
     const after = await snapshot(repository);
     const unmet = result.status === "PASSED"
-      ? verificationFailure(result, args, { noDelta: taskHasNoDelta(repository, args.baseRef, after.tree) })
+      ? verificationOutcome(result, args, { noDelta: taskHasNoDelta(repository, args.baseRef, after.tree) })
       : null;
-    if (unmet !== null) {
+    if (unmet?.reason) {
+      // A required requirement the review left unassessed or unresolved: name the ids, not a generic gate failure.
+      result = outcome("BLOCKED", "EVIDENCE", {
+        repository, reason: unmet.reason, message: unmet.message, requirements: unmet.ids,
+        requirementDetail: { unresolved: unmet.unresolved, unassessed: unmet.unassessed }, conductor: result.conductor,
+      });
+    } else if (unmet !== null) {
       result = outcome("BLOCKED", "EVIDENCE", {
         repository,
         reason: "INCOMPLETE_VERIFICATION",
         message:
           "PASSED lacks successful execution, requested verification checks, an APPROVED independent review " +
-          "or the required assessments: " + unmet,
+          "or the required assessments: " + unmet.message,
         conductor: result.conductor,
       });
+    } else if (result.status === "BLOCKED" && !result.reason) {
+      // A review.request/v2 review that stopped without answering required requirements (SA-701.1.4).
+      const block = requirementBlock(result.conductor?.review, args);
+      if (block) result = { ...result, reason: block.reason, message: block.message, requirements: block.ids,
+          requirementDetail: { unresolved: block.unresolved, unassessed: block.unassessed } };
     }
     let reviewSnapshot = null;
     try {

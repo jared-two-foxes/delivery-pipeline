@@ -103,6 +103,7 @@ async function fixture(t) {
       "REVIEW_FIXTURE_SKIP_REQUIREMENTS",
       "REVIEW_FIXTURE_REQUIREMENT_ID",
       "REVIEW_FIXTURE_REQUIREMENT_EVIDENCE",
+      "REVIEW_FIXTURE_UNANSWERED",
     ].map((k) => [k, process.env[k]]),
   );
   Object.assign(process.env, {
@@ -1560,14 +1561,16 @@ test(
   },
 );
 
-for (const [label, configure, shown] of [
-  ["not_applicable", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION = "not_applicable"; }, /requirement:R1 \[not_applicable\]/],
-  ["unresolved", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION = "unresolved"; }, /requirement:R1 \[unresolved\]/],
-  ["missing", () => { process.env.REVIEW_FIXTURE_SKIP_REQUIREMENTS = "1"; }, /requirement:R1 \[not assessed\]/],
+// Each case names the BLOCKED reason it must report (SA-701.1.4, SA-701.1.5); an invalid review output has its own.
+const REASON_OF = { unresolved: "REQUIREMENT_UNRESOLVED", unassessed: "REQUIREMENTS_UNASSESSED" };
+for (const [label, configure, shown, kind] of [
+  ["not_applicable", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION = "not_applicable"; }, /requirement:R1 \[not_applicable\]/, "unresolved"],
+  ["unresolved", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION = "unresolved"; }, /requirement:R1 \[unresolved\]/, "unresolved"],
+  ["missing", () => { process.env.REVIEW_FIXTURE_SKIP_REQUIREMENTS = "1"; }, /requirement:R1 \[not assessed\]/, "unassessed"],
   // An id naming no required requirement (a bare or differently cased id is recognised, SA-701.1.1).
-  ["assessed under a wrong id", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_ID = "requirement:R9"; }, /requirement:R1 \[not assessed\]/],
+  ["assessed under a wrong id", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_ID = "requirement:R9"; }, /requirement:R1 \[not assessed\]/, "unassessed"],
   // Review CLI output with an empty evidence string is itself invalid, so it can never authorize anything.
-  ["verified with empty evidence", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_EVIDENCE = " "; }, /Invalid independent obligation assessments/],
+  ["verified with empty evidence", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_EVIDENCE = " "; }, /Invalid independent obligation assessments/, null],
 ])
   for (const change of [true, false])
   test(
@@ -1581,6 +1584,22 @@ for (const [label, configure, shown] of [
       const result = await executeAndCheckpoint(f.args, f.context, { invokeConductor: f.finalCommand });
       assert.notEqual(result.status, "PASSED", JSON.stringify(result));
       assert.match(JSON.stringify(result), shown, JSON.stringify({ status: result.status, reason: result.reason, message: result.message }));
+      if (kind) {
+        assert.equal(result.status, "BLOCKED");
+        assert.equal(result.reason, REASON_OF[kind], result.message);
+        assert.deepEqual(result.requirements, ["requirement:R1"]);
+        assert.deepEqual(result.requirementDetail, kind === "unresolved"
+          ? { unresolved: ["requirement:R1"], unassessed: [] } : { unresolved: [], unassessed: ["requirement:R1"] });
+        // An unresolved block quotes the reviewer's own reason.
+        if (kind === "unresolved") assert.match(result.message, /requirement:R1 \[(unresolved|not_applicable)\]: "Independent fixture inspected the change against requirement:R1"/);
+        // An unassessed block offers a verification-only retry from this attempt.
+        if (kind === "unassessed") {
+          const envelope = failureEnvelope("execute_and_review", result);
+          assert.equal(envelope.code, "REQUIREMENTS_UNASSESSED");
+          assert.deepEqual(envelope.continuation, { previousAttempt: result.evidence.reference, input: '{"operations":[]}' });
+          assert.ok(envelope.next.some((step) => /not re-applied/.test(step) && /reused on the unchanged tree/.test(step)), JSON.stringify(envelope.next));
+        }
+      }
       const feature = (await f.call("list")).feature;
       assert.equal(feature.tasks.F.status, "in_progress");
       assert.deepEqual(feature.evidence ?? [], [], "nothing is recorded for unverified work");
@@ -1591,3 +1610,54 @@ for (const [label, configure, shown] of [
       assert.equal((await f.call("list")).feature.tasks.F.status, "in_progress");
     },
   );
+
+test(
+  "a v2 review that stops with required requirements unanswered is BLOCKED naming them, and recovers by verification only",
+  integration,
+  async (t) => {
+    const f = await fixture(t);
+    process.env.REVIEW_FIXTURE_STATUS = "INDETERMINATE";
+    process.env.REVIEW_FIXTURE_REASON = "LIMIT_EXCEEDED";
+    process.env.REVIEW_FIXTURE_UNANSWERED = "1";
+    const first = await executeAndCheckpoint(f.args, f.context);
+    assert.equal(first.status, "BLOCKED", JSON.stringify(first));
+    assert.equal(first.reason, "REQUIREMENTS_UNASSESSED", first.message);
+    assert.deepEqual(first.requirements, ["requirement:R1"]);
+    assert.deepEqual(first.requirementDetail, { unresolved: [], unassessed: ["requirement:R1"] });
+    assert.match(first.message, /not assessed before the independent review stopped \(LIMIT_EXCEEDED\): requirement:R1/);
+    const envelope = failureEnvelope("execute_and_review", first);
+    assert.equal(envelope.code, "REQUIREMENTS_UNASSESSED");
+    assert.deepEqual(envelope.continuation, { previousAttempt: first.evidence.reference, input: '{"operations":[]}' });
+    // The budget stop's guidance: a revised budget is required; resuming alone is not a revision.
+    assert.ok(envelope.next.some((step) => /must also raise the exhausted budget/.test(step) &&
+      /LIMIT_EXCEEDED needs reviewMaxTurns or reviewMaxToolCalls/.test(step) &&
+      /BUDGET_EXHAUSTED \(wall clock or cost\) needs reviewWallClockBudgetSecs or reviewMaxCostUsd/.test(step)),
+      JSON.stringify(envelope.next));
+    assert.ok(envelope.next.some((step) => /reviewResume: true is only an optional addition/.test(step)), JSON.stringify(envelope.next));
+    assert.match(first.message, /with a raised reviewMaxTurns or reviewMaxToolCalls$/);
+    delete process.env.REVIEW_FIXTURE_UNANSWERED;
+    process.env.REVIEW_FIXTURE_STATUS = "APPROVED";
+    const latest = await inspectIssueAttempt({ reference: first.evidence.reference }, f.context);
+    const resumeOnly = await executeAndCheckpoint({ ...latest.continuation, input: '{"operations":[]}', reviewResume: true }, f.context);
+    assert.equal(resumeOnly.status, "BLOCKED", JSON.stringify(resumeOnly));
+    assert.equal(resumeOnly.reason, "RESOURCE_PAUSED", JSON.stringify(resumeOnly));
+    // The verification-only retry, with the raised budget the stop calls for, completes the task.
+    const delivered = await executeAndCheckpoint({ ...latest.continuation, input: '{"operations":[]}', reviewMaxTurns: 21 }, f.context);
+    assert.equal(delivered.status, "PASSED", JSON.stringify(delivered));
+    assert.equal(delivered.evidence.attempt, 2);
+  },
+);
+
+test(
+  "a stopped review that names no required requirement keeps its own classification",
+  integration,
+  async (t) => {
+    const f = await fixture(t);
+    process.env.REVIEW_FIXTURE_STATUS = "INDETERMINATE";
+    process.env.REVIEW_FIXTURE_REASON = "LIMIT_EXCEEDED";
+    const first = await executeAndCheckpoint(f.args, f.context);
+    assert.equal(first.status, "BLOCKED", JSON.stringify(first));
+    assert.notEqual(first.reason, "REQUIREMENTS_UNASSESSED");
+    assert.equal(failureEnvelope("execute_and_review", first).code, "LIMIT_EXCEEDED");
+  },
+);

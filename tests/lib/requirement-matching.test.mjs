@@ -89,10 +89,15 @@ test("a normalised assessment keeps its disposition and evidence rules", () => {
   assert.deepEqual(open({ obligation_id: "SA-1.a", disposition: "verified", evidence: " " }), ["verified without evidence"]);
 });
 
-test("non-requirement obligation ids are untouched by normalisation", () => {
-  const items = [item("finding-abc")];
-  // A requirement whose own id resembles a finding still needs its canonical prefix or exact key.
-  assert.equal(resolve(items, [assess("FINDING-ABC")]).byId.size, 1);
+test("only requirement: items are normalised; any other id needs an exact match", () => {
+  // A requirement whose own id resembles a finding is still a requirement: its key resolves.
+  assert.equal(resolve([item("finding-abc")], [assess("FINDING-ABC")]).byId.size, 1);
+  // An item without the requirement: prefix is never matched by a normalised form ...
+  const finding = { id: "finding-abc", text: "f", roles: ["contribute"] };
+  for (const spelled of ["FINDING-ABC", " finding-abc ", "requirement:finding-abc"])
+    assert.equal(resolve([finding], [assess(spelled)]).byId.size, 0, spelled);
+  // ... only by its exact id.
+  assert.equal(resolve([finding], [assess("finding-abc")]).byId.get("finding-abc").assessedAs, null);
   assert.equal(resolve([], [assess("finding-abc")]).byId.size, 0);
 });
 

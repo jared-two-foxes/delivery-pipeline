@@ -15,7 +15,7 @@ export const REVIEW_REQUEST_V2 = "review.request/v2";
  * questions the review must answer, one `obligation_assessments` entry per id. review-cli's completion gate
  * rejects a missing, unknown or duplicate id inside the review, so an approval can no longer omit one.
  */
-export function reviewRequestV2(repository, baseRef, headRef, context, obligations) {
+export function reviewRequestV2({ repository, base, head, context, obligations }) {
   requireValue(typeof context === "string" && context.trim() && !context.includes("\0"),
     "Review context must be nonempty text");
   requireValue(
@@ -25,7 +25,7 @@ export function reviewRequestV2(repository, baseRef, headRef, context, obligatio
       new Set(obligations.map((o) => o.id)).size === obligations.length,
     "Review obligations need unique nonempty ids and nonempty questions",
   );
-  return { schema: REVIEW_REQUEST_V2, repository_path: repository, base_ref: baseRef, head_ref: headRef,
+  return { schema: REVIEW_REQUEST_V2, repository_path: repository, base_ref: base, head_ref: head,
     context, obligations: obligations.map(({ id, question }) => ({ id, question })) };
 }
 

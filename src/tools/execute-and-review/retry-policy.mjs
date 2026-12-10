@@ -40,6 +40,9 @@ export function failureObservation(record) {
   } else if (c?.phase === 'execution') {
     category = c.execution ? 'executor_application' : 'invocation'; diagnostics = c.execution?.error ?? c.error;
   } else if (r.reason === 'PROTOCOL_MISMATCH') category = 'protocol_integrity';
+  // A required requirement the review never assessed says nothing the code can fix (SA-701.1.4): it is never a
+  // substantive failure, so empty-operations retries cannot trip DIAGNOSIS_REQUIRED.
+  if (r.reason === 'REQUIREMENTS_UNASSESSED' && substantive.has(category)) category = 'finalization';
   const passed = (c?.checks ?? []).filter(v => v.status === 'PASSED' || v.exit_code === 0)
     .map(v => v.name).sort();
   return { category, signature: diagnosticSignature([category, diagnostics]), tree: record.after?.tree,
@@ -49,6 +52,12 @@ export function failureObservation(record) {
 }
 const substantive = new Set(['compile', 'format', 'lint', 'test', 'review_finding', 'executor_application', 'invocation']);
 export function stallDecision(records, args) {
+  // A verification-only retry of an attempt whose review left required requirements unassessed (SA-701.1.4) is
+  // the recovery that block offers: the source is not at fault, so earlier recurring failures cannot demand a
+  // diagnosis of it. The resource pause (infrastructureDecision) still applies independently.
+  const latest = records.filter(r => r.startedReference).at(-1);
+  if (latest?.result.reason === 'REQUIREMENTS_UNASSESSED' && typeof args.input === 'string' &&
+    JSON.parse(args.input).operations?.length === 0) return null;
   const lastBridge = records.findLastIndex(r => ['issue-handoff', 'rebase-handoff'].includes(r.kind) &&
     r.args.baseRef !== r.recovery?.featureBaseRef);
   const observations = records.slice(lastBridge + 1).filter(r => r.startedReference && r.result.status !== 'PASSED')

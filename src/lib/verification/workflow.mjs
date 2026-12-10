@@ -89,7 +89,8 @@ export function reviewRequirements(args) {
  */
 export function taskReviewRequest(repository, args, directory, schema = REVIEW_REQUEST_V2) {
   return schema === REVIEW_REQUEST_V2
-    ? reviewRequestV2(repository, args.baseRef, ":working", reviewRequirements(args), reviewObligations(args))
+    ? reviewRequestV2({ repository, base: args.baseRef, head: ":working", context: reviewRequirements(args),
+      obligations: reviewObligations(args) })
     : reviewRequest(repository, args.baseRef, ":working", path.join(directory, "requirements.md"));
 }
 
