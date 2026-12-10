@@ -10,7 +10,7 @@ import {
   requiredRequirements,
   deferredRequirements,
 } from "../verification/requirements.mjs";
-import { featureItems } from "../verification/feature-ownership.mjs";
+import { featureItems, ownershipGraph, roleFor } from "../verification/feature-ownership.mjs";
 const requireValue = (ok, message) => {
   if (!ok) throw new Error(message);
 };
@@ -71,6 +71,25 @@ export function anchorDeliveryJournal(repository, task, journal, next, instanceI
 }
 
 /**
+ * This task's role for the feature objective and each feature constraint, in featureItems order (SA-702).
+ * With the task graph (`feature.tasks`, as Scaffold `list` returns it) roles come from the ownership mapping:
+ * `owned`, or `inherited`/`deferred` with the owning issue ids. A caller holding only the feature definition
+ * treats the task as the feature's only issue, which owns everything. A mapping with problems (an unowned or
+ * unverified constraint, an unknown item, a child widening its parent, a misordered verifier) is refused before any
+ * role is derived, so a malformed mapping never reaches a review context.
+ */
+function featureRoles(feature, task) {
+  const items = featureItems(feature);
+  if (!feature.tasks) return { root: task.taskId, roles: items.map(() => ({ role: "owned" })) };
+  const graph = ownershipGraph(feature, feature.tasks);
+  if (graph.problems.length)
+    throw new Error("FEATURE_OWNERSHIP_INVALID: the feature's constraint ownership mapping is incomplete or " +
+      "inconsistent, so this issue's contract roles cannot be derived: " + graph.problems.join("; ") +
+      ". Correct the mapping through the issue design (design-reopen, then feature_ownership links)");
+  return { root: graph.root, roles: items.map((i) => roleFor(graph, i.id, task.taskId)) };
+}
+
+/**
  * Contract items for one task. `requirements` is Scaffold's task-scoped requirement output
  * (`issue` context: stable id, text and this task's roles), never the whole feature definition,
  * so a task is bound only to the requirements it contributes to or verifies.
@@ -78,6 +97,11 @@ export function anchorDeliveryJournal(repository, task, journal, next, instanceI
  * A canonical requirement keeps Scaffold's own id (`requirement:<id>`), never a position or a digest of
  * its text, so the same requirement has the same id in every task, attempt, review and evidence record.
  * Task-local criteria and constraints stay separate, content-addressed items under their own prefixes.
+ *
+ * Every item carries exactly one `role` for this task (SA-702): `owned` (must deliver), `inherited` (a feature
+ * constraint another issue owns: must not break) or `deferred` (the objective or a requirement another issue
+ * owns). Inherited and deferred items name the owning issues in `owners`. The task's own criteria and
+ * constraints are owned.
  */
 export function deliveryContractItems(feature, issue, task, requirements) {
   if (!Array.isArray(requirements))
@@ -90,26 +114,44 @@ export function deliveryContractItems(feature, issue, task, requirements) {
   }
   const item = (kind, value) => ({ id: kind + "-" + hash(value).slice(0, 16), text: value });
   // Feature objective and constraint ids come from the ownership model, so both always name the same items.
-  const [objective, ...constraints] = featureItems(feature).map(({ id, text }) => ({ id, text }));
+  const { root, roles } = featureRoles(feature, task);
+  const [objective, ...constraints] = featureItems(feature).map(({ id, text }, i) => ({ id, text, ...roles[i] }));
+  const own = (kind, value) => ({ ...item(kind, value), role: "owned" });
   return [
     objective,
-    ...requirementContractItems(requirements),
+    ...requirementContractItems(requirements, { root, taskId: task.taskId }),
     ...constraints,
-    ...issue.acceptance_criteria.map((v, i) => item("issue_criterion_" + task.taskId + "_" + i, v)),
-    ...(issue.constraints ?? []).map((v, i) => item("issue_constraint_" + task.taskId + "_" + i, v)),
+    ...issue.acceptance_criteria.map((v, i) => own("issue_criterion_" + task.taskId + "_" + i, v)),
+    ...(issue.constraints ?? []).map((v, i) => own("issue_constraint_" + task.taskId + "_" + i, v)),
   ];
 }
 
 /**
  * Requirement contract items from Scaffold's scoped output. With the contributor and verifier sets each item
- * also carries Scaffold's evidence `binding`, so the review is tied to the exact mapping it assessed.
+ * also carries Scaffold's evidence `binding`, so the review is tied to the exact mapping it assessed. A
+ * requirement this task holds a role for is `owned`; any other is `deferred`, naming its contributors and
+ * verifiers as `owners`. A requirement no issue holds (empty or absent sets, as before design-finish) falls to the
+ * feature root, as Scaffold's coverage does: it is `owned` when this task is the root (`root`, from the task graph)
+ * and otherwise deferred to the root, so a deferred item never has an empty owner list. Without a known root the
+ * item is deferred with no `owners`, as before.
  */
-export function requirementContractItems(requirements) {
-  return requirements.map((r) => ({
-    id: requirementObligationId(r.id), requirement: r.id, text: r.text, roles: [...r.roles],
-    ...(Array.isArray(r.contributors) && Array.isArray(r.verifiers) ? { binding: requirementBinding(r.id, r) } : {}),
-  }));
+export function requirementContractItems(requirements, { root, taskId } = {}) {
+  return requirements.map((r) => {
+    const sets = Array.isArray(r.contributors) && Array.isArray(r.verifiers);
+    const holders = sets ? [...new Set([...r.contributors, ...r.verifiers])].sort() : [];
+    const unheld = !holders.length && typeof root === "string" && root;
+    const owned = r.roles.length > 0 || (unheld && root === taskId);
+    return {
+      id: requirementObligationId(r.id), requirement: r.id, text: r.text, roles: [...r.roles],
+      ...(owned ? { role: "owned" }
+        : { role: "deferred", ...(holders.length ? { owners: holders } : unheld ? { owners: [root] } : {}) }),
+      ...(sets ? { binding: requirementBinding(r.id, r) } : {}),
+    };
+  });
 }
+
+// An item without its role fields: requirement refreshes compare mappings, not the review roles derived from them.
+const withoutRole = (items) => items.map(({ role, owners, ...rest }) => rest);
 
 /**
  * Replace the requirement items of a persisted context with Scaffold's current ones. Requirements are
@@ -120,7 +162,7 @@ export function requirementContractItems(requirements) {
 export function refreshRequirementItems(context, requirements) {
   const next = requirementContractItems(requirements);
   const previous = context.contractItems.filter((i) => typeof i.requirement === "string");
-  if (equal(previous, next)) return context;
+  if (equal(withoutRole(previous), withoutRole(next))) return context;
   const others = context.contractItems.filter((i) => typeof i.requirement !== "string");
   const refreshed = structuredClone(context);
   refreshed.contractItems = [...others.slice(0, 1), ...next, ...others.slice(1)];
@@ -130,6 +172,58 @@ export function refreshRequirementItems(context, requirements) {
     reason: "Scaffold's requirement mapping for this task changed; previous items remain in history",
   });
   return refreshed;
+}
+
+/**
+ * Give a persisted context the current role of each of its contract items (SA-702). `items` are freshly derived
+ * contract items for the same task (deliveryContractItems). Ids, text, obligations, the original text and earlier
+ * updates are untouched; each changed role is recorded in one `revise_contract_roles` update, so a context created
+ * before roles existed, or one whose ownership mapping changed in an approved redesign, reaches the next review
+ * with current roles. Every item is covered, requirement items included: refreshRequirementItems compares
+ * requirements without their roles, so a requirement item whose mapping is unchanged but whose role or owners are
+ * missing or stale is given them here. Returns the context unchanged when every role already matches.
+ */
+export function refreshContractRoles(context, items) {
+  const fresh = new Map(items.map((i) => [i.id, i]));
+  const desired = (i) => {
+    const f = fresh.get(i.id);
+    return f && typeof f.role === "string" ? { role: f.role, ...(f.owners ? { owners: [...f.owners] } : {}) } : null;
+  };
+  const changes = context.contractItems.flatMap((i) => {
+    const d = desired(i);
+    return d && (i.role !== d.role || !equal(i.owners, d.owners)) ? [{ id: i.id, ...d }] : [];
+  });
+  if (!changes.length) return context;
+  const refreshed = structuredClone(context);
+  refreshed.contractItems = refreshed.contractItems.map((i) => {
+    const d = desired(i);
+    if (!d) return i;
+    const { role, owners, ...rest } = i;
+    return { ...rest, ...d };
+  });
+  refreshed.updates.push({
+    kind: "revise_contract_roles",
+    text: JSON.stringify(changes),
+    reason: "Each contract item's role for this issue (owned, inherited, or deferred to the named issues) follows " +
+      "the feature's ownership mapping; previous items remain in history",
+  });
+  return refreshed;
+}
+
+/**
+ * The feature contract as the original review context states it: the objective, requirements and constraints,
+ * each with this task's role (and the owning issues when it is not owned).
+ */
+export function featureContractSummary(feature, items) {
+  const role = (i) => ({ role: i.role, ...(i.owners ? { owners: i.owners } : {}) });
+  const ids = new Set(featureItems(feature).map((i) => i.id));
+  const featureLevel = items.filter((i) => ids.has(i.id));
+  return {
+    objective: { id: featureLevel[0].id, text: featureLevel[0].text, ...role(featureLevel[0]) },
+    requirements: items.filter((i) => typeof i.requirement === "string").map((i) =>
+      ({ id: i.requirement, text: i.text, ...(i.source ? { source: i.source } : {}), roles: i.roles, ...role(i) })),
+    constraints: featureLevel.slice(1).map((i) => ({ id: i.id, text: i.text, ...role(i) })),
+  };
 }
 
 // Obligation ids the pipeline itself generates; a caller-chosen id may never use them.

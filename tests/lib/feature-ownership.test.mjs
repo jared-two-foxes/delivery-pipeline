@@ -118,6 +118,17 @@ test("the objective needs no link and a childless root owns everything", () => {
   assert.deepEqual(graph.problems, []);
   for (const item of graph.items) assert.deepEqual([item.contributors, item.verifiers], [["R"], ["R"]]);
   assert.throws(() => ownershipGraph(feature, { a: task("a", "b"), b: task("b", "a") }), /exactly one root/);
+  assert.throws(() => ownershipGraph(feature, { a: task("a", null), b: task("b", null) }), /exactly one root/);
+  // Scaffold names the root; `add` may create other top-level issues beside it.
+  const added = { ...sa698(), extra: task("extra", null, { context: block([{ id: sql, roles: ["verify"] }]) }) };
+  added.extra.dependencies = ["backend"];
+  const named = ownershipGraph({ ...feature, workflow: { root_id: "R" } }, added);
+  assert.equal(named.root, "R");
+  assert.deepEqual(named.problems, []);
+  assert.deepEqual(roleFor(named, sql, "extra"), { role: "owned" });
+  assert.deepEqual(roleFor(named, batched, "extra"), { role: "inherited", owners: ["P", "backend"] });
+  assert.throws(() => ownershipGraph(feature, added), /exactly one root/);
+  assert.throws(() => ownershipGraph({ ...feature, workflow: { root_id: "missing" } }, added), /exactly one root/);
 });
 
 test("the root always owns the objective; a task that links it is an owner beside the root", () => {

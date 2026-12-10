@@ -93,7 +93,8 @@ export function validateLinks(feature, links, parentLinks = null) {
 
 /**
  * Ownership of every feature item over a Scaffold task graph (`list` records with id, parent_id, dependencies and
- * context; an array or an object keyed by id).
+ * context; an array or an object keyed by id). The root is the feature's `workflow.root_id`, or else the only task
+ * with no parent.
  *
  * Mirrors Scaffold's requirement coverage: contributors are leaves with `contribute`; verifiers are any task with
  * `verify`; a childless root contributes to and verifies everything. Each contributor needs a verifier that is the
@@ -110,9 +111,10 @@ export function validateLinks(feature, links, parentLinks = null) {
 export function ownershipGraph(feature, tasks) {
   const list = Array.isArray(tasks) ? tasks : Object.values(tasks ?? {});
   const byId = new Map(list.map((t) => [t.id, t]));
+  // Scaffold names the root in its workflow; `add` may also create other top-level issues with no parent.
   const roots = list.filter((t) => t.parent_id === null || t.parent_id === undefined);
-  if (roots.length !== 1) fail("the task graph must have exactly one root");
-  const root = roots[0].id;
+  const root = feature.workflow?.root_id ?? (roots.length === 1 ? roots[0].id : null);
+  if (root === null || !byId.has(root)) fail("the task graph must have exactly one root");
   const parents = Object.fromEntries(list.map((t) => [t.id, t.parent_id ?? null]));
   const children = new Map(list.map((t) => [t.id, []]));
   for (const t of list) if (parents[t.id] !== null) children.get(parents[t.id])?.push(t.id);
@@ -190,7 +192,8 @@ export function ownershipGraph(feature, tasks) {
 /**
  * One review role for a feature item and a task: `owned` when the task is the root, contributes to or verifies
  * the item, or is an ancestor of a task that does; otherwise `inherited` (a feature constraint: must not break)
- * or `deferred` (the objective), naming the owning issue ids.
+ * or `deferred` (the objective), naming the owning issue ids. Callers refuse a graph with problems first; as a
+ * last guard an item no issue holds falls to the root, as a requirement does, so `owners` is never empty.
  */
 export function roleFor(graph, itemId, taskId) {
   const item = graph.items.find((i) => i.id === itemId);
@@ -203,5 +206,5 @@ export function roleFor(graph, itemId, taskId) {
     return false;
   };
   if (taskId === graph.root || owners.includes(taskId) || owners.some(ancestorOf)) return { role: "owned" };
-  return { role: item.kind === "constraint" ? "inherited" : "deferred", owners };
+  return { role: item.kind === "constraint" ? "inherited" : "deferred", owners: owners.length ? owners : [graph.root] };
 }

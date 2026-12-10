@@ -12,6 +12,8 @@ import {
   assertDeliveryJournal,
   anchorDeliveryJournal,
   deliveryContractItems,
+  featureContractSummary,
+  refreshContractRoles,
   refreshRequirementItems,
   updateContext,
   renderContext,
@@ -117,18 +119,18 @@ export async function prepareDelivery(repository, feature, issue, args, options 
   }
   // Read on every attempt: a persisted context is refreshed when Scaffold's mapping changed (see below).
   const requirements = await scopedRequirements(repository, args.task, options);
+  // Each item carries this task's role from the feature's ownership mapping (SA-702).
+  const items = deliveryContractItems(feature, issue, args.task, requirements);
+  const sources = new Map(requirements.map((r) => [r.id, r.source]));
   let context = journal?.context ?? {
     schema: "pi.delivery-context/v1",
     original: issueRequirements(issue, args.requirements ?? "") +
-      "\nFeature contract: " + JSON.stringify({
-        objective: feature.objective,
-        requirements: requirements.map(({ id, text, source, roles }) => ({ id, text, ...(source ? { source } : {}), roles })),
-        constraints: feature.constraints,
-      }),
+      "\nFeature contract: " + JSON.stringify(featureContractSummary(feature,
+        items.map((i) => (sources.get(i.requirement) ? { ...i, source: sources.get(i.requirement) } : i)))),
     design: structuredClone(issue.designs.at(-1)),
     obligations: [],
     updates: [],
-    contractItems: deliveryContractItems(feature, issue, args.task, requirements),
+    contractItems: items,
   };
   context = structuredClone(context);
   requireValue(context.schema === "pi.delivery-context/v1" && Array.isArray(context.contractItems),
@@ -146,7 +148,7 @@ export async function prepareDelivery(repository, feature, issue, args, options 
     });
     context.design = structuredClone(issue.designs.at(-1));
   }
-  context = refreshRequirementItems(context, requirements);
+  context = refreshContractRoles(refreshRequirementItems(context, requirements), items);
   for (const o of findingObligations(records)) {
     const existing = context.obligations.find((v) => v.id === o.id);
     if (existing) {

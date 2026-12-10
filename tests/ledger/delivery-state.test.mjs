@@ -157,7 +157,7 @@ test("contract item identities preserve their persisted hashes", () => {
   assert.equal(items[0].id, "feature_objective-" + hash("Objective"));
   assert.equal(items[3].id, "issue_criterion_T_0-" + hash("Issue works"));
   // A canonical requirement keeps Scaffold's stable id: never a position, never a digest of its text.
-  assert.deepEqual(items[1], { id: "requirement:R1", requirement: "R1", text: "Feature works", roles: ["contribute"] });
+  assert.deepEqual(items[1], { id: "requirement:R1", requirement: "R1", text: "Feature works", roles: ["contribute"], role: "owned" });
   const reworded = deliveryContractItems({ objective: "Objective", constraints: [] }, { acceptance_criteria: ["Issue works"] },
     { taskId: "T" }, [{ id: "R0", text: "Earlier", roles: [] }, { id: "R1", text: "Feature works, reworded", roles: ["contribute"] }]);
   assert.equal(reworded.find((i) => i.requirement === "R1").id, "requirement:R1");
