@@ -111,7 +111,10 @@ test("the rendered context names the required and deferred requirement ids and t
   const json = JSON.parse(rendered.split("\n").find((l) => l.startsWith('{"design":')));
   assert.deepEqual(json.requirements, [{ id: "requirement:SA-1.AC1", text: "Recorded", roles: ["contribute", "verify"] }]);
   assert.deepEqual(json.deferredRequirements, ["requirement:SA-1.AC2"]);
-  assert.match(rendered, /Assess EACH requirement id in obligation_assessments with disposition `verified`/);
+  assert.match(rendered, /For EACH entry in `requirements`, add one obligation_assessments entry whose obligation_id is that entry's `id` value copied verbatim, including the `requirement:` prefix/);
+  assert.match(rendered, /\(for example `requirement:SA-1\.AC1`\), never the bare requirement id; give disposition `verified`/);
+  // The bare `requirement` field is never offered as the id to assess.
+  assert.ok(json.requirements.every((r) => !("requirement" in r)));
   assert.match(rendered, /`not_applicable` cannot waive required work/);
   assert.match(rendered, /assigned to other tasks: they are context only/);
 });
@@ -255,4 +258,12 @@ test("re-binding refuses every association that no longer applies, and says why"
     [0, ["the retained review did not verify this requirement in this role"]]);
   const narrower = await plan((c) => { c.record.args.deliveryContext.contractItems[0].roles = ["contribute"]; });
   assert.deepEqual(narrower.skipped.map((s) => [s.role, s.reason]), [["verify", "the retained review did not verify this requirement in this role"]]);
+});
+
+test("a task holding no required requirements renders no requirement-id instruction", () => {
+  const c = context();
+  c.contractItems = c.contractItems.map((i) => typeof i.requirement === "string" ? { ...i, roles: [] } : i);
+  const rendered = renderContext(c);
+  assert.doesNotMatch(rendered, /For EACH entry in `requirements`/);
+  assert.match(rendered, /assigned to other tasks: they are context only/);
 });

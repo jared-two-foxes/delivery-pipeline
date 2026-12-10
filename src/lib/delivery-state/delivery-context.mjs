@@ -287,8 +287,10 @@ export function renderContext(c) {
     "[{obligation_id, disposition: verified|unresolved|not_applicable, evidence}]. " +
     "Agent claims are not verification. Explain coverage equivalence of command repairs; reject zero-test selection." +
     (requiredRequirements(c).length
-      ? "\nThis task holds canonical feature requirements (`requirements`, with its contribute/verify roles). Assess EACH " +
-        "requirement id in obligation_assessments with disposition `verified` and concrete evidence from this change; " +
+      ? "\nThis task holds canonical feature requirements (`requirements`, with its contribute/verify roles). For EACH " +
+        "entry in `requirements`, add one obligation_assessments entry whose obligation_id is that entry's `id` value " +
+        "copied verbatim, including the `requirement:` prefix (for example `" + requiredRequirements(c)[0].id + "`), " +
+        "never the bare requirement id; give disposition `verified` and concrete evidence from this change. " +
         "`not_applicable` cannot waive required work and any other disposition blocks completion."
       : "") +
     (deferredRequirements(c).length
