@@ -50,12 +50,13 @@ export async function inspectReviewCheckpoint(file) {
 }
 
 /**
- * Drop the arguments only the adapter may set. A caller cannot choose where a review resumes from or
- * whether it checkpoints, and a continuation must not inherit either from the receipt it continues
+ * Drop the arguments only the adapter may set. A caller cannot choose where a review resumes from,
+ * whether it checkpoints, or which assessments are carried forward (`reviewCarried`), and a continuation must
+ * not inherit any of them from the receipt it continues
  * (hydration spreads the previous attempt's retained args). Call this before anything validates them.
  */
 export function stripInternalReviewArgs(args) {
-  const { reviewCheckpoint: _checkpoint, reviewResumeFrom: _resumeFrom, ...rest } = args;
+  const { reviewCheckpoint: _checkpoint, reviewResumeFrom: _resumeFrom, reviewCarried: _carried, ...rest } = args;
   return rest;
 }
 

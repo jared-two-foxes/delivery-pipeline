@@ -7,6 +7,7 @@ import {
 } from "./requirements.mjs";
 import { verificationChecks } from "./checks.mjs";
 import { authenticNormalized } from "./workflow.mjs";
+import { effectiveReview } from "./carry-forward.mjs";
 
 // The first unmet precondition of a verified result, as text a person can act on, or null when none is unmet.
 // Structural success is necessary, never proof that meaningful tests ran. Pi
@@ -18,10 +19,13 @@ export function verificationFailure(result, args, options) {
   return verificationOutcome(result, args, options)?.message ?? null;
 }
 
-// The review settings that govern each budget stop: a retry must raise one of them or stay RESOURCE_PAUSED.
+// The review settings that govern each budget stop (retry-policy's `resource` stops): a retry must raise one of
+// them or stay RESOURCE_PAUSED.
 const EXHAUSTED_BUDGET = {
   LIMIT_EXCEEDED: "reviewMaxTurns or reviewMaxToolCalls",
   BUDGET_EXHAUSTED: "reviewWallClockBudgetSecs or reviewMaxCostUsd (wall clock or cost)",
+  // A cancelled review pauses like any resource stop: any revised review budget setting releases it.
+  CANCELLED: "review budget setting (for example reviewWallClockBudgetSecs or workflowTimeoutMs)",
 };
 
 // The longest reviewer reason quoted in a REQUIREMENT_UNRESOLVED message.
@@ -114,11 +118,14 @@ export function verificationOutcome(result, args, { noDelta = false } = {}) {
   }
   if (c.review?.status !== "APPROVED") return generic("review status is " + c.review?.status + ", not APPROVED");
   // Canonical requirements this task contributes to or verifies need an explicit verified assessment in
-  // THIS review, even without a source delta: the evidence Scaffold records cites this passing attempt.
-  const block = requirementBlock(c.review, args);
+  // THIS review, even without a source delta: the evidence Scaffold records cites this passing attempt. On a
+  // verification-only retry an assessment carried forward from the previous review of the same tree and context
+  // counts too (see carry-forward.mjs); the current review's own assessment of an id always wins.
+  const review = effectiveReview(c.review, args);
+  const block = requirementBlock(review, args);
   if (block) return block;
   if (!noDelta) {
-    const open = unverifiedObligations(args ?? {}, c.review, { deferNotApplicable: true });
+    const open = unverifiedObligations(args ?? {}, review, { deferNotApplicable: true });
     if (open.length)
       return generic(open.length + " open obligation(s) not resolved by this review (a `verified` assessment with evidence, " +
         "a `not_applicable` one with evidence that defers it to feature validation, or an approved amendment " +

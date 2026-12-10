@@ -72,6 +72,10 @@ test('SA-701.1.4 a verification-only retry after an unassessed block is not held
   const stopped = { ...corrected, result: { ...corrected.result, conductor: { phase: 'review', checks: [],
     review: { status: 'INDETERMINATE', reason: 'BUDGET_EXHAUSTED', findings: [], unanswered_obligations: ['requirement:R1'] } } } };
   assert.equal(infrastructureDecision([...history.slice(0, 3), stopped], 'env', 900000).reason, 'RESOURCE_PAUSED');
+  // So does a cancelled one, which the guidance tells callers to answer with a revised budget.
+  const cancelled = { ...stopped, result: { ...stopped.result, conductor: { ...stopped.result.conductor,
+    review: { ...stopped.result.conductor.review, reason: 'CANCELLED' } } } };
+  assert.equal(infrastructureDecision([cancelled], 'env', 900000).reason, 'RESOURCE_PAUSED');
 });
 
 test('infrastructure circuits require relevant repair and resource pauses retain their distinct reason', () => {

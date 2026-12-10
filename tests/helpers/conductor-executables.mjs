@@ -67,6 +67,7 @@ if (!['review.request/v1', 'review.request/v2'].includes(request.schema) ||
   (process.env.EXPECTED_REVIEW_REQUIREMENTS !== '*' && !reviewText.includes(
     process.env.EXPECTED_REVIEW_REQUIREMENTS ?? 'Complete immutable review requirements'))) throw Error('review contract');
 fs.appendFileSync('.git/trace', 'review\\n');
+if (process.env.REVIEW_FIXTURE_REQUEST_LOG) fs.appendFileSync(process.env.REVIEW_FIXTURE_REQUEST_LOG, JSON.stringify(request) + '\\n');
 if (process.env.REVIEW_FIXTURE_TERMINAL_LOCK) fs.writeFileSync(path.join(path.dirname(value('--request')), 'terminal.lock'), 'owned claim');
 if (process.env.REVIEW_FIXTURE_LOCK) fs.writeFileSync('.git/index.lock', 'existing lock');
 if (process.env.REVIEW_FIXTURE_DRIFT) fs.writeFileSync('source.txt', 'unreviewed drift');
@@ -95,7 +96,11 @@ const obligation_assessments = obligations.filter(o => o.status !== 'independent
         evidence: check ? 'Passing command receipt ' + check.commandReceiptSha256 : 'No passing retry evidence' };
     }
     return { obligation_id: o.id, disposition: 'verified', evidence: 'Independent fixture inspected source and regression output' };
-  }).concat(process.env.REVIEW_FIXTURE_SKIP_REQUIREMENTS ? [] : (context?.requirements ?? featureRequirements).map(r => ({
+  }).concat(process.env.REVIEW_FIXTURE_SKIP_REQUIREMENTS ? [] : (context?.requirements ?? featureRequirements)
+    // Leave out the named ids, and with OBLIGATIONS_ONLY assess a requirement only when the v2 request asks for it.
+    .filter(r => !(process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS ?? '').split(',').includes(r.id))
+    .filter(r => !(v2 && process.env.REVIEW_FIXTURE_OBLIGATIONS_ONLY) || request.obligations.some(o => o.id === r.id))
+    .map(r => ({
     obligation_id: process.env.REVIEW_FIXTURE_REQUIREMENT_ID ?? r.id, disposition: process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION ?? 'verified',
     evidence: process.env.REVIEW_FIXTURE_REQUIREMENT_EVIDENCE ?? 'Independent fixture inspected the change against ' + r.id })));
 if (process.env.REVIEW_FIXTURE_MALFORMED) { console.log('{invalid JSON'); process.exit(0); }
@@ -103,7 +108,7 @@ if (process.env.REVIEW_FIXTURE_TAMPER) {
   const file = path.join(path.dirname(value('--request')), '0.receipt.json');
   const receipt = JSON.parse(fs.readFileSync(file, 'utf8')); receipt.program = 'unverified-command'; fs.writeFileSync(file, JSON.stringify(receipt));
 }
-console.log(JSON.stringify({ schema: 'review.result/v1', status, review_id: 'external-review',
+console.log(JSON.stringify({ schema: 'review.result/v1', status, review_id: process.env.REVIEW_FIXTURE_REVIEW_ID ?? 'external-review',
   reason: status === 'INDETERMINATE' ? (process.env.REVIEW_FIXTURE_REASON ?? 'BUDGET_EXHAUSTED') : 'REVIEW_COMPLETED', obligation_assessments, completed_at: '2026-11-01T00:00:00Z',
   // Like review-cli on review.request/v2 when it stops before answering: every requested obligation is unanswered.
   ...(v2 && status === 'INDETERMINATE' && process.env.REVIEW_FIXTURE_UNANSWERED ? { unanswered_obligations: request.obligations.map(o => o.id) } : {}),

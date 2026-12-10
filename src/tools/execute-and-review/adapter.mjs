@@ -17,6 +17,7 @@ import { validateBinding } from "../../lib/delivery-state/binding.mjs";
 import { snapshot, baselineMismatch } from "../../lib/git/snapshot.mjs";
 import { readEvidence, retainEvidence } from "../../lib/evidence/store.mjs";
 import { stripInternalReviewArgs, withReviewCheckpoint } from "../../lib/review/checkpoint.mjs";
+import { carriedAssessments } from "../../lib/verification/carry-forward.mjs";
 import { retainAttempt } from "../../lib/evidence/attempts.mjs";
 import { ensureWorkDirectory } from "../../lib/git/workspace.mjs";
 import { verificationOutcome, requirementBlock } from "../../lib/verification/result.mjs";
@@ -609,6 +610,13 @@ export async function executeAndReview(args, context = {}, options = {}) {
         message: "Cannot continue the previous review: " + reviewArgs.problem + ". Nothing was applied; rerun without reviewResume to start the review over.",
       });
     args = reviewArgs.args;
+    // A verification-only retry over the previous attempt's unchanged tree and context keeps the requirement
+    // assessments that attempt's finished review verified, and asks this review only about the rest. A resumed
+    // review continues its own conversation instead, so nothing is carried into it.
+    if (args.previousAttempt && !args.reviewResumeFrom) {
+      const carried = carriedAssessments(await readEvidence(repository, args.previousAttempt), args, before, instanceId);
+      if (carried.length) args = { ...args, reviewCarried: carried };
+    }
     // Write intent before applying anything so a killed Pi session leaves the
     // original baseline, requirements and attempt count discoverable.
     const startedReference = await retainEvidence(repository, {

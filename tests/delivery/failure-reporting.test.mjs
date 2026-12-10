@@ -323,6 +323,11 @@ test("SA-701.1.4 an INDETERMINATE v2 review with unanswered required ids is REQU
   const unassessedNext = failureEnvelope("execute_and_review", { status: "BLOCKED", reason: "REQUIREMENTS_UNASSESSED" }).next.join("\n");
   assert.match(unassessedNext, /BUDGET_EXHAUSTED \(wall clock or cost\) needs reviewWallClockBudgetSecs or reviewMaxCostUsd/);
   assert.match(unassessedNext, /LIMIT_EXCEEDED needs reviewMaxTurns or reviewMaxToolCalls/);
+  // A cancelled review is a resource stop too (RESOURCE_PAUSED until a budget is revised): say so.
+  const cancelled = requirementBlock({ status: "INDETERMINATE", reason: "CANCELLED",
+    unanswered_obligations: ["requirement:R1"] }, requirementArgs);
+  assert.match(cancelled.message, /\(CANCELLED\): requirement:R1\b.*with a raised review budget setting/);
+  assert.match(unassessedNext, /A CANCELLED review pauses the same way: revise a review budget setting/);
   // Only finding-/check- obligations unanswered, or no list at all: the stop keeps its own classification.
   for (const unanswered of [["finding-1", "check-x"], undefined])
     assert.equal(requirementBlock({ status: "INDETERMINATE", reason: "LIMIT_EXCEEDED", unanswered_obligations: unanswered }, requirementArgs), null);

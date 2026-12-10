@@ -45,7 +45,7 @@ const integration = {
       : false,
 };
 
-async function fixture(t) {
+async function fixture(t, { requirements: featureRequirements = [{ id: "R1", text: "Source says after" }] } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "pi-auto-commit-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const git = (...args) =>
@@ -104,6 +104,10 @@ async function fixture(t) {
       "REVIEW_FIXTURE_REQUIREMENT_ID",
       "REVIEW_FIXTURE_REQUIREMENT_EVIDENCE",
       "REVIEW_FIXTURE_UNANSWERED",
+      "REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS",
+      "REVIEW_FIXTURE_OBLIGATIONS_ONLY",
+      "REVIEW_FIXTURE_REVIEW_ID",
+      "REVIEW_FIXTURE_REQUEST_LOG",
     ].map((k) => [k, process.env[k]]),
   );
   Object.assign(process.env, {
@@ -135,7 +139,7 @@ async function fixture(t) {
       id: "F",
       title: "Automatic commit",
       objective: "Deliver a reviewed change",
-      requirements: [{ id: "R1", text: "Source says after" }],
+      requirements: featureRequirements,
       context: design,
       design_ref: designReference(design),
       baseline: base,
@@ -1659,5 +1663,142 @@ test(
     assert.equal(first.status, "BLOCKED", JSON.stringify(first));
     assert.notEqual(first.reason, "REQUIREMENTS_UNASSESSED");
     assert.equal(failureEnvelope("execute_and_review", first).code, "LIMIT_EXCEEDED");
+  },
+);
+
+const twoRequirements = { requirements: [{ id: "R1", text: "Source says after" }, { id: "R2", text: "Source has no other text" }] };
+const reusableEnvironment = { files: [], variables: [], executables: [process.execPath] };
+const traceCount = async (f, kind) =>
+  (await readFile(path.join(f.directory, ".git", "trace"), "utf8")).split("\n").filter((l) => l === kind).length;
+const requestLog = async (file) =>
+  (await readFile(file, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+
+test(
+  "a verification-only retry asks only for the requirements the previous review did not verify, reuses checks and commits",
+  integration,
+  async (t) => {
+    const f = await fixture(t, twoRequirements);
+    const log = path.join(f.directory, ".git", "review-requests");
+    f.args.checkEnvironmentInputs = reusableEnvironment;
+    process.env.REVIEW_FIXTURE_REQUEST_LOG = log;
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-one";
+    process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS = "requirement:R2";
+    const first = await executeAndCheckpoint(f.args, f.context, { invokeConductor: f.finalCommand });
+    assert.equal(first.status, "BLOCKED", JSON.stringify(first));
+    assert.equal(first.reason, "REQUIREMENTS_UNASSESSED", first.message);
+    assert.deepEqual(first.requirements, ["requirement:R2"]);
+    const checksRun = await traceCount(f, "check");
+    delete process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS;
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-two";
+    // This reviewer assesses a requirement only when the request asks for it, so the retry can only pass if the
+    // previous review's verification of R1 is carried forward.
+    process.env.REVIEW_FIXTURE_OBLIGATIONS_ONLY = "1";
+    const latest = await inspectIssueAttempt({ reference: first.evidence.reference }, f.context);
+    const delivered = await executeAndCheckpoint({ ...latest.continuation, input: '{"operations":[]}' }, f.context,
+      { invokeConductor: f.finalCommand });
+    assert.equal(delivered.status, "PASSED", JSON.stringify(delivered));
+    assert.equal(delivered.stage, "COMMITTED");
+    assert.equal(delivered.evidence.attempt, 2);
+    assert.equal(f.git("rev-list", "--count", f.base + "..HEAD"), "1");
+    // Checks were reused, not re-run, and the review ran again over the full context.
+    assert.equal(await traceCount(f, "check"), checksRun);
+    const [, second] = await requestLog(log);
+    assert.equal(second.schema, "review.request/v2");
+    assert.deepEqual(second.obligations.filter((o) => o.id.startsWith("requirement:")).map((o) => o.id), ["requirement:R2"]);
+    assert.match(second.context, /"id":"requirement:R1"/, "the context still states every requirement");
+    const record = await readEvidence(f.directory, delivered.evidence.reference);
+    assert.ok(record.result.conductor.runner.receipts[1].reusedFrom, "the check result was reused");
+    assert.deepEqual(record.args.reviewCarried.map(({ obligation_id, disposition, carried_from }) => ({ obligation_id, disposition, carried_from })),
+      [{ obligation_id: "requirement:R1", disposition: "verified", carried_from: "review-one" }]);
+    // Evidence cites the review that verified each requirement.
+    const feature = (await f.call("list")).feature;
+    assert.equal(feature.tasks.F.status, "completed");
+    const cited = {};
+    for (const e of feature.evidence) {
+      const artifact = (await f.call("artifact-get", { payload: { reference: e.reference } })).artifact;
+      assert.equal(artifact.receipt, delivered.evidence.reference);
+      cited[e.requirement] = artifact.review;
+    }
+    assert.equal(cited.R1.review_id, "review-one");
+    assert.equal(cited.R1.carried_from, "review-one");
+    assert.equal(cited.R1.carried_into, "review-two");
+    assert.equal(cited.R2.review_id, "review-two");
+    assert.equal(cited.R2.carried_from, undefined);
+    // A receipt whose carried set no longer re-derives from the previous attempt yields no evidence.
+    const forged = { ...record, args: { ...record.args, reviewCarried: record.args.reviewCarried.map((a) => ({ ...a, evidence: "forged" })) } };
+    await assert.rejects(plannedRequirementEvidence(f.directory, feature, forged, delivered.evidence.reference),
+      /carried-forward assessments do not re-derive/);
+  },
+);
+
+test(
+  "a second verification-only retry keeps what the first carried, citing the review that verified it",
+  integration,
+  async (t) => {
+    const f = await fixture(t, twoRequirements);
+    const log = path.join(f.directory, ".git", "review-requests");
+    process.env.REVIEW_FIXTURE_REQUEST_LOG = log;
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-one";
+    process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS = "requirement:R2";
+    process.env.REVIEW_FIXTURE_OBLIGATIONS_ONLY = "1";
+    const first = await executeAndCheckpoint(f.args, f.context);
+    assert.equal(first.reason, "REQUIREMENTS_UNASSESSED", JSON.stringify(first));
+    // The first retry is asked only for R2 and leaves it unassessed again.
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-two";
+    const second = await executeAndCheckpoint({ previousAttempt: first.evidence.reference, input: '{"operations":[]}' }, f.context);
+    assert.equal(second.reason, "REQUIREMENTS_UNASSESSED", JSON.stringify(second));
+    assert.deepEqual(second.requirements, ["requirement:R2"]);
+    delete process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS;
+    process.env.REVIEW_FIXTURE_REVIEW_ID = "review-three";
+    const delivered = await executeAndCheckpoint({ previousAttempt: second.evidence.reference, input: '{"operations":[]}' }, f.context);
+    assert.equal(delivered.status, "PASSED", JSON.stringify(delivered));
+    assert.equal(delivered.evidence.attempt, 3);
+    const requested = (await requestLog(log)).map((r) => r.obligations.filter((o) => o.id.startsWith("requirement:")).map((o) => o.id));
+    assert.deepEqual(requested, [["requirement:R1", "requirement:R2"], ["requirement:R2"], ["requirement:R2"]]);
+    const cited = {};
+    for (const e of (await f.call("list")).feature.evidence)
+      cited[e.requirement] = (await f.call("artifact-get", { payload: { reference: e.reference } })).artifact.review.review_id;
+    assert.deepEqual(cited, { R1: "review-one", R2: "review-three" });
+  },
+);
+
+test(
+  "a verification-only retry whose context changed carries nothing forward and asks for every requirement",
+  integration,
+  async (t) => {
+    const f = await fixture(t, twoRequirements);
+    const log = path.join(f.directory, ".git", "review-requests");
+    process.env.REVIEW_FIXTURE_REQUEST_LOG = log;
+    process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS = "requirement:R2";
+    const first = await executeAndCheckpoint(f.args, f.context);
+    assert.equal(first.reason, "REQUIREMENTS_UNASSESSED", JSON.stringify(first));
+    delete process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS;
+    process.env.REVIEW_FIXTURE_OBLIGATIONS_ONLY = "1";
+    const latest = await inspectIssueAttempt({ reference: first.evidence.reference }, f.context);
+    const delivered = await executeAndCheckpoint({
+      ...latest.continuation,
+      input: '{"operations":[]}',
+      contextUpdates: [{ kind: "add_obligation", text: "Source ends without a newline", reason: "Discovered while retrying" }],
+    }, f.context);
+    assert.equal(delivered.status, "PASSED", JSON.stringify(delivered));
+    const [, second] = await requestLog(log);
+    assert.deepEqual(second.obligations.filter((o) => o.id.startsWith("requirement:")).map((o) => o.id),
+      ["requirement:R1", "requirement:R2"]);
+    const record = await readEvidence(f.directory, delivered.evidence.reference);
+    assert.equal(record.args.reviewCarried, undefined);
+  },
+);
+
+test(
+  "a caller cannot supply carried-forward assessments",
+  integration,
+  async (t) => {
+    const f = await fixture(t, twoRequirements);
+    process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS = "requirement:R2";
+    const forged = [{ obligation_id: "requirement:R2", disposition: "verified", evidence: "claimed", carried_from: "nobody" }];
+    const first = await executeAndCheckpoint({ ...f.args, reviewCarried: forged }, f.context);
+    assert.equal(first.reason, "REQUIREMENTS_UNASSESSED", JSON.stringify(first));
+    const record = await readEvidence(f.directory, first.evidence.reference);
+    assert.equal(record.args.reviewCarried, undefined);
   },
 );

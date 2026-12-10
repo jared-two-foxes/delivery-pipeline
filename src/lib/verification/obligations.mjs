@@ -96,12 +96,16 @@ export function obligationsVerified(args, review) {
  * The enforced items of a task review, as `review.request/v2` obligations `[{id, question}]`: every canonical
  * `requirement:` id this task contributes to or verifies, then every open dynamic obligation (`finding-`,
  * `check-`, `amendment-` and added ones) that no approved amendment replaces. Requirements held by other
- * tasks stay context only. The order is deterministic, so retained requests re-derive exactly.
+ * tasks stay context only, and so do requirements carried forward from a previous review (`args.reviewCarried`,
+ * see carry-forward.mjs). The order is deterministic, so retained requests re-derive exactly.
  */
 export function reviewObligations(args) {
   const context = args?.deliveryContext;
   if (!context) return [];
-  const requirements = requiredRequirements(context).map((r) => ({
+  // Requirements a previous review of this same tree and context already verified (carry-forward on a
+  // verification-only retry) are not asked again. The context still states them, and the review is not narrowed.
+  const carried = new Set((args.reviewCarried ?? []).map((a) => a.obligation_id));
+  const requirements = requiredRequirements(context).filter((r) => !carried.has(r.id)).map((r) => ({
     id: r.id,
     question: "Does this change satisfy the requirement (this task's roles: " + [...r.roles].sort().join(", ") +
       ")? " + r.text,
