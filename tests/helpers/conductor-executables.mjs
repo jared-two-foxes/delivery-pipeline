@@ -59,15 +59,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 const args = process.argv.slice(2), value = flag => args[args.indexOf(flag) + 1];
 const request = JSON.parse(fs.readFileSync(value('--request'), 'utf8'));
-if (request.schema !== 'review.request/v1' || (request.head_ref !== ':working' && !/^[a-f0-9]{40}$/.test(request.head_ref)) ||
-  (process.env.EXPECTED_REVIEW_REQUIREMENTS !== '*' && !fs.readFileSync(request.requirements, 'utf8').includes(
+const v2 = request.schema === 'review.request/v2';
+const reviewText = v2 ? request.context : fs.readFileSync(request.requirements, 'utf8');
+if (!['review.request/v1', 'review.request/v2'].includes(request.schema) ||
+  (v2 && (!Array.isArray(request.obligations) || 'requirements' in request)) ||
+  (request.head_ref !== ':working' && !/^[a-f0-9]{40}$/.test(request.head_ref)) ||
+  (process.env.EXPECTED_REVIEW_REQUIREMENTS !== '*' && !reviewText.includes(
     process.env.EXPECTED_REVIEW_REQUIREMENTS ?? 'Complete immutable review requirements'))) throw Error('review contract');
 fs.appendFileSync('.git/trace', 'review\\n');
 if (process.env.REVIEW_FIXTURE_TERMINAL_LOCK) fs.writeFileSync(path.join(path.dirname(value('--request')), 'terminal.lock'), 'owned claim');
 if (process.env.REVIEW_FIXTURE_LOCK) fs.writeFileSync('.git/index.lock', 'existing lock');
 if (process.env.REVIEW_FIXTURE_DRIFT) fs.writeFileSync('source.txt', 'unreviewed drift');
 const status = process.env.REVIEW_FIXTURE_STATUS;
-const requirements = fs.readFileSync(request.requirements, 'utf8');
+const requirements = reviewText;
 const contextLine = requirements.split('\\n').find(l => l.startsWith('{"design":'));
 const context = contextLine ? JSON.parse(contextLine) : null;
 const featureRequirementsLine = requirements.split('\\n').find(l => l.startsWith('Requirement obligations: '));

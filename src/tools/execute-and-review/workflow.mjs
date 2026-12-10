@@ -3,10 +3,11 @@ import { mkdir, mkdtemp, writeFile, lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { conductorRequest, decodeRunner, toolOutput } from "../../lib/conductor/client.mjs";
 import { executorExecutable, executorInput, executorStep } from "../../lib/executor/client.mjs";
-import { deliveryReviewSettings, reviewExecutable, reviewRequest } from "../../lib/review/client.mjs";
+import { deliveryReviewSettings, reviewExecutable } from "../../lib/review/client.mjs";
 import {
   guarded,
   reviewRequirements,
+  taskReviewRequest,
   deliveryReviewStep,
   reviewCondition,
   normalizeWorkflow,
@@ -35,7 +36,7 @@ export async function prepareWorkflow(repository, root, args, checks) {
   const inputs = {
     execution: executorInput(args.input),
     requirements: reviewRequirements(args),
-    review: reviewRequest(repository, args.baseRef, ":working", path.join(directory, "requirements.md")),
+    review: taskReviewRequest(repository, args, directory),
   };
   const execution = executorStep(path.join(directory, "executor.json"), inputs.execution);
   const review = deliveryReviewStep(directory, args, inputs);

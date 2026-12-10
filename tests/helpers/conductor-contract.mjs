@@ -81,19 +81,15 @@ export function contract(label, executeAndReview) {
             const reviewInput = JSON.parse(
               await readFile(review.args[2], "utf8"),
             );
-            assert.deepEqual(
-              {
-                ...reviewInput,
-                requirements: await readFile(reviewInput.requirements, "utf8"),
-              },
-              {
-                schema: "review.request/v1",
-                repository_path: f.dir,
-                base_ref: f.args.baseRef,
-                head_ref: ":working",
-                requirements: f.args.requirements,
-              },
-            );
+            // Task reviews send review.request/v2: criteria inline as context, enforced items as obligations.
+            assert.deepEqual(reviewInput, {
+              schema: "review.request/v2",
+              repository_path: f.dir,
+              base_ref: f.args.baseRef,
+              head_ref: ":working",
+              context: f.args.requirements,
+              obligations: [],
+            });
             assert.equal(
               review.args[review.args.indexOf("--wall-clock-budget-secs") + 1],
               "180",

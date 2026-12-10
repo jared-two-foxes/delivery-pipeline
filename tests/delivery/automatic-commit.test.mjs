@@ -262,11 +262,11 @@ test(
     assert.equal(record.result.status, "PASSED");
     assert.equal(f.git("rev-parse", "HEAD^{tree}"), record.after.tree);
     const root = result.checkpoint.finalizationDirectory;
-    const handoff = await readFile(
-      path.join(root, "review-evidence.md"),
-      "utf8",
-    );
-    const evidence = JSON.parse(handoff.trimEnd().split("\n").at(-1));
+    // A review.request/v2 handoff carries the criteria and check evidence inline as its context.
+    const handed = JSON.parse(await readFile(path.join(root, "review-evidence.json"), "utf8"));
+    assert.equal(handed.schema, "review.request/v2");
+    assert.ok(!("requirements" in handed));
+    const evidence = JSON.parse(handed.context.trimEnd().split("\n").at(-1));
     assert.equal(evidence.tree, record.after.tree);
     assert.deepEqual(evidence.checks[0].command, f.args.checks[0].command);
     assert.ok(
@@ -936,7 +936,7 @@ test(
         const f = await fixture(t);
         const mutation =
           kind === "requirements"
-            ? 'fs.writeFileSync(path.join(root, "requirements.md"), "weakened")'
+            ? 'fs.writeFileSync(path.join(root, "review.json"), JSON.stringify({...JSON.parse(fs.readFileSync(path.join(root, "review.json"))), context:"weakened"}))'
             : 'fs.writeFileSync(path.join(root, "review.json"), JSON.stringify({...JSON.parse(fs.readFileSync(path.join(root, "review.json"))), base_ref:"wrong"}))';
         f.args.checks = [
           {
@@ -1483,6 +1483,11 @@ test(
     const binding = requirementBinding("R1", { contributors: ["F"], verifiers: ["F"] });
     assert.deepEqual(item, { id: "requirement:R1", requirement: "R1", text: "Source says after", roles: ["contribute", "verify"], binding });
     assert.match(record.args.requirements, /"requirements":\[\{"id":"requirement:R1"/);
+    // The review.request/v2 handoff asks for the requirement by its exact id as an obligation (SA-701.1.3).
+    const handed = JSON.parse(await readFile(path.join(result.checkpoint.finalizationDirectory, "review-evidence.json"), "utf8"));
+    assert.equal(handed.schema, "review.request/v2");
+    assert.ok(handed.obligations.some((o) => o.id === "requirement:R1" && o.question.endsWith("Source says after")),
+      JSON.stringify(handed.obligations));
     const feature = (await f.call("list")).feature;
     const design = feature.tasks.F.designs.at(-1).reference;
     assert.deepEqual(feature.evidence.map((e) => [e.task_id, e.requirement, e.role, e.basis, e.receipt, e.tree, e.binding, e.design]), [
@@ -1536,7 +1541,8 @@ test(
     const requirementAssessment = (a) => a.obligation_id === "requirement:R1";
     for (const [mutate, shown] of [
       [(list) => list.filter((a) => !requirementAssessment(a)), /requirement:R1 \[not assessed\]/],
-      [(list) => list.map((a) => requirementAssessment(a) ? { ...a, obligation_id: "R1" } : a), /requirement:R1 \[not assessed\]/],
+      // A bare or differently cased id is recognised (SA-701.1.1); an id naming no required requirement is not.
+      [(list) => list.map((a) => requirementAssessment(a) ? { ...a, obligation_id: "requirement:R9" } : a), /requirement:R1 \[not assessed\]/],
       [(list) => list.map((a) => requirementAssessment(a) ? { ...a, disposition: "unresolved" } : a), /requirement:R1 \[unresolved\]/],
       [(list) => list.map((a) => requirementAssessment(a) ? { ...a, disposition: "not_applicable" } : a), /requirement:R1 \[not_applicable\]/],
       [(list) => list.map((a) => requirementAssessment(a) ? { ...a, evidence: " " } : a), /Invalid independent obligation assessments/],
@@ -1558,8 +1564,8 @@ for (const [label, configure, shown] of [
   ["not_applicable", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION = "not_applicable"; }, /requirement:R1 \[not_applicable\]/],
   ["unresolved", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION = "unresolved"; }, /requirement:R1 \[unresolved\]/],
   ["missing", () => { process.env.REVIEW_FIXTURE_SKIP_REQUIREMENTS = "1"; }, /requirement:R1 \[not assessed\]/],
-  // The bare ticket id is not the requirement's review id.
-  ["assessed under a wrong id", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_ID = "R1"; }, /requirement:R1 \[not assessed\]/],
+  // An id naming no required requirement (a bare or differently cased id is recognised, SA-701.1.1).
+  ["assessed under a wrong id", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_ID = "requirement:R9"; }, /requirement:R1 \[not assessed\]/],
   // Review CLI output with an empty evidence string is itself invalid, so it can never authorize anything.
   ["verified with empty evidence", () => { process.env.REVIEW_FIXTURE_REQUIREMENT_EVIDENCE = " "; }, /Invalid independent obligation assessments/],
 ])

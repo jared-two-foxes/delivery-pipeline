@@ -59,13 +59,16 @@ export function reviewHandoff(workflow, evidence, { noDelta = false } = {}) {
     'For each matching failed-check obligation, cite the passing result and its stage receipt; ' +
     'assess any separate code findings against the source.' + (noDelta ? NO_DELTA_REVIEW_NOTE : '') +
     '\n' + JSON.stringify(evidence);
-  const request = JSON.stringify({ ...workflow.inputs.review, requirements: requirementsPath });
-  const files = [[requestPath, request], [requirementsPath, requirements]];
+  // v2 carries the criteria and check evidence inline as `context`; v1 points at a requirements file.
+  const v2 = workflow.inputs.review?.schema === 'review.request/v2';
+  const request = JSON.stringify(v2 ? { ...workflow.inputs.review, context: requirements }
+    : { ...workflow.inputs.review, requirements: requirementsPath });
+  const files = v2 ? [[requestPath, request]] : [[requestPath, request], [requirementsPath, requirements]];
   const identity = { schema: evidence.schema, inputs: files.map(([file, contents]) => ({ file, sha256: digest(contents) })) };
   const args = original.args.map(arg => arg === path.join(root, 'review.json') ? requestPath : arg);
   return { args: [workflow.request.commands.at(-1).args[0], JSON.stringify({
     ...original, args, inputs: [...original.inputs, ...identity.inputs],
-  })], files, identity };
+  })], files, identity, text: requirements };
 }
 
 // The one way to build the review handoff. The handoff step (what the reviewer is given) and the seal step

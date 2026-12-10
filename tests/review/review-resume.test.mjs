@@ -174,7 +174,7 @@ test("the checkpoint is bound to the stable criteria, not the per-attempt requir
   // What the reviewer is actually given differs on every attempt (it embeds attempt/startedReference) ...
   const first = reviewHandoff(workflow, evidenceOf(1));
   const second = reviewHandoff(workflow, evidenceOf(2));
-  assert.notEqual(first.files[1][1], second.files[1][1]);
+  assert.notEqual(first.text, second.text);
   // ... yet both native handoffs carry the same identity and the same checkpoint flag.
   const argsOf = (handoff) => JSON.parse(handoff.args[1]).args;
   assert.equal(flagValue(argsOf(first), "--resume-identity"), sha(workflow.inputs.requirements));
