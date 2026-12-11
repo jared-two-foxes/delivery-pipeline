@@ -41,7 +41,7 @@ architecture makes Scaffold the only state owner. Use only these reads:
 Cite every finding by issue id, attempt id, failure code or telemetry line. Do not restate
 remedies from the failure table: the `next` text in each failure is the single source for that.
 
-Keep the retro read-only. Do not run builds, tests or the CLIs to check a hypothesis.
+Stay within these reads. Do not run builds, tests or the CLIs to check a hypothesis.
 
 ## Classify each finding
 
@@ -78,7 +78,7 @@ table.
 
 ## After the retro
 
-- Present proposed changes to `AGENTS.md`, checks and source to the user.
+- Propose changes to `AGENTS.md`, checks and source for the user to review.
 - A design-contract gap is a change to an issue, so it goes through `/skill:design`, not a
   direct edit.
 - Keep the retro itself out of the repo unless the user asks for a file.
