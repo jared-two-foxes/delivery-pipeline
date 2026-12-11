@@ -3,14 +3,14 @@
 A feature delivery pipeline for coding agents. An LLM orchestrator researches a ticket, gets **one** direction
 approval, then delivers each issue through tools that apply exact operations, run checks, get an independent
 review and make verified Git checkpoints. [Scaffold](https://github.com/jared-two-foxes/scaffold) keeps the
-task graph and an append-only ledger. A guard stops the agent editing source directly while a delivery is active.
+task graph and an append-only ledger.
 
 It runs across hosts from one set of tool definitions:
 
 | Host | How | Read |
 |---|---|---|
 | **Pi** | Install as a Pi package | below |
-| **Claude Code** | Plugin: MCP server + `PreToolUse` guard | [`docs/claude-code.md`](docs/claude-code.md) |
+| **Claude Code** | Plugin: MCP server and skills | [`docs/claude-code.md`](docs/claude-code.md) |
 | **Codex Cloud** | Shared environment with Delivery MCP and skills | [Setup](#set-up-codex-cloud) |
 | **Any MCP host** (e.g. VS Code) | stdio MCP server | [`mcp/README.md`](mcp/README.md) |
 
@@ -32,9 +32,6 @@ publishing rules and communication style) belongs in your own `APPEND_SYSTEM.md`
 
 External tools must be on `PATH`: `scaffold`, `conductor` (v2), `executor` and `review-cli`
 (or set `CONDUCTOR_BIN`, `EXECUTOR_BIN`, `REVIEW_CLI_BIN`).
-
-The delivery guard is active only in repositories that have `.scaffold/features/*`. `PI_DELIVERY_GUARD=off`
-disables it; see [`pi/delivery-guard/README.md`](pi/delivery-guard/README.md).
 
 ### Signed checkpoint commits
 
@@ -58,8 +55,7 @@ Setup requires Node.js, npm, Python with `venv`, Git, and a native build toolcha
 missing, setup installs Rust via rustup. The environment needs access to the Git repositories and package
 registries used during setup. The script registers the `delivery` stdio server and links the repository's
 skills under `~/.agents/skills`. The registration uses the checkout's absolute path, so keep the checkout at
-the same mount path in sessions using the published environment. The `PreToolUse` edit guard is part of
-the Claude Code plugin.
+the same mount path in sessions using the published environment.
 
 The MCP server receives the installed tools on its `PATH`. Setup also links the executables into
 `~/.local/bin` for new shell sessions, preserving existing commands at that location.
@@ -92,11 +88,10 @@ npm test
 
 | Path | Contents |
 |---|---|
-| `src/lib/` | Host-neutral libraries: contracts, verification, evidence, Git, guard policy and the host adapters |
+| `src/lib/` | Host-neutral libraries: contracts, verification, evidence, Git, and the host adapters |
 | `src/tools/` | The delivery tools: host-neutral definitions (`tools.mjs`) and the workflows behind them, shared by every host |
-| `pi/` | Pi only: the `index.ts` that registers each tool area, plus the Pi-specific extensions (`delivery-guard`, `delivery-prompt`, `delivery-mcp`, `conductor`, `implement-next`, `plan`, `linear`) |
+| `pi/` | Pi only: the `index.ts` that registers each tool area, plus the Pi-specific extensions (`delivery-prompt`, `delivery-mcp`, `conductor`, `implement-next`, `plan`, `linear`) |
 | `mcp/` | The MCP server that serves `src/tools/` to any MCP host, Pi included |
-| `hooks/` | The Claude Code plugin's guard hook |
 | `skills/` | The skills, shared by every host |
 | `docs/` | Architecture and design documents |
 | `tests/` | Tests, grouped by area |

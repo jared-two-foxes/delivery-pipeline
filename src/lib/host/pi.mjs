@@ -5,7 +5,6 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { missingDependencies } from "./dependencies.mjs";
-import { describeToolCall, piGuardVerdict } from "../guard/pi.mjs";
 
 export const MCP_SERVER_NAME = "delivery";
 
@@ -82,35 +81,5 @@ export function deliveryMcpServerConfig(serverPath) {
     exposure: "direct",
     timeout: 3600,
     description: "Pi delivery pipeline: Scaffold task graph, execute_and_review, checkpoints, validation, recovery and review.",
-  };
-}
-
-/**
- * The delivery guard's `tool_call` handler: `pi.on("tool_call", createToolCallGuard())` (pi/delivery-guard).
- *   deny -> { block: true, reason }       (the model reads the reason in the tool result and can adapt)
- *   ask  -> the user confirms in Pi's UI; no UI, a "no", a cancel or a crashed prompt all block
- *   pass -> undefined (Pi runs the tool; the guard never grants anything)
- * An unexpected error blocks the call: a guard that fails open is not a guard.
- */
-export function createToolCallGuard({ env = process.env } = {}) {
-  return async function toolCallGuard(event, ctx) {
-    let verdict;
-    try {
-      verdict = piGuardVerdict(event, { cwd: ctx.cwd, env });
-    } catch (error) {
-      return { block: true, reason: `The delivery guard failed (${error?.message ?? error}); blocking the call.` };
-    }
-    if (verdict.decision === "pass") return undefined;
-    if (verdict.decision === "deny") return { block: true, reason: verdict.reason };
-
-    if (ctx.hasUI !== true) {
-      return { block: true, reason: `${verdict.reason} Refused: there is no user interface to confirm it.` };
-    }
-    let confirmed = false;
-    try {
-      // Exactly `true` approves; a truthy non-boolean must not.
-      confirmed = (await ctx.ui.confirm("Confirm this action?", `${describeToolCall(event)}\n\n${verdict.reason}`)) === true;
-    } catch { /* a broken prompt is a refusal */ }
-    return confirmed ? undefined : { block: true, reason: `The user did not confirm this action. ${verdict.reason}` };
   };
 }
