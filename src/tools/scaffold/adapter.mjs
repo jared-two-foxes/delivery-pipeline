@@ -1,7 +1,7 @@
 // Scaffold CLI adapter owned by the Scaffold extension.
 import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { scaffoldArguments, validateRequest, validateResponse } from "../../lib/scaffold/contracts.mjs";
+import { scaffoldArguments, scaffoldCommand, validateRequest, validateResponse } from "../../lib/scaffold/contracts.mjs";
 export { OPERATIONS } from "../../lib/scaffold/contracts.mjs";
 
 const text = x => typeof x === "string" && !!x.trim() && !x.includes("\0");
@@ -62,7 +62,7 @@ export async function scaffoldFeatureOrNull(repository, featureId, options = {})
 /** Summaries of every open feature instance in the repository. */
 export async function scaffoldFeatures(repository, options = {}) {
   await checkStatePaths(repository);
-  const response = await (options.invokeScaffold ?? invoke)("scaffold", ["features"], {
+  const response = await (options.invokeScaffold ?? invoke)("scaffold", scaffoldCommand("features"), {
     cwd: repository,
     input: "",
   });

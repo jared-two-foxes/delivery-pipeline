@@ -60,8 +60,22 @@ def feature(identifier, baseline):
     }
 
 
+# Scaffold's grouped command paths for the flat lifecycle actions these tests use.
+GROUPED = {
+    "init": ("feature", "init"),
+    "summary": ("feature", "summary"),
+    "list": ("internal", "snapshot"),
+    "decompose": ("design", "decompose"),
+    "design-record": ("design", "record"),
+    "design-finish": ("design", "finish"),
+    "select": ("issue", "select"),
+    "start": ("issue", "start"),
+    "complete": ("issue", "complete"),
+}
+
+
 def tasks(workspace, operation, identifier, *, task=None, payload=None, expected=0):
-    arguments = [operation, "--feature", identifier]
+    arguments = [*GROUPED.get(operation, ("internal", operation)), "--feature", identifier]
     if task is not None:
         arguments.extend(["--task", task])
     if payload is not None:
@@ -75,7 +89,7 @@ def open_features(workspace):
 
 
 def tasks_features(workspace):
-    completed = process(workspace, "features")
+    completed = process(workspace, "feature", "list")
     return json.loads(completed.stdout)["features"]
 
 
@@ -148,17 +162,17 @@ def test_scoped_clean_closes_one_feature_and_keeps_ledgers_git_and_evidence(work
     protected = protected_snapshot(workspace)
     assert open_features(workspace) == ["F1", "F2"]
 
-    dry = process(workspace, "clean", "--feature", "F1", "--dry-run")
+    dry = process(workspace, "feature", "close", "--feature", "F1", "--dry-run")
     assert "Affected features: 1" in dry.stdout
     assert "F1:" in dry.stdout
     assert ledgers(workspace) == before
 
     # A pipe containing the literal 'yes' cannot grant interactive approval.
-    rejected = process(workspace, "clean", "--feature", "F1", payload="yes", expected=1)
+    rejected = process(workspace, "feature", "close", "--feature", "F1", payload="yes", expected=1)
     assert "Confirmation requires a terminal" in rejected.stderr
     assert ledgers(workspace) == before
 
-    closed = process(workspace, "clean", "--feature", "F1", "--yes")
+    closed = process(workspace, "feature", "close", "--feature", "F1", "--yes")
     assert "Closed 1 feature(s)" in closed.stdout
     assert open_features(workspace) == ["F2"]
     # Nothing is deleted: every ledger remains; only F1's gained a closing entry.
@@ -201,29 +215,29 @@ def test_all_clean_confirmation_noops_and_damaged_ledgers_fail_closed(workspace)
     protected = protected_snapshot(workspace)
 
     assert "Affected features: 2" in process(
-        workspace, "clean", "--all", "--dry-run"
+        workspace, "feature", "close", "--all", "--dry-run"
     ).stdout
     assert ledgers(workspace) == before
-    denied = process(workspace, "clean", "--all", expected=1)
+    denied = process(workspace, "feature", "close", "--all", expected=1)
     assert "Confirmation requires a terminal" in denied.stderr
     assert ledgers(workspace) == before
 
-    invalid = process(workspace, "clean", "--all", "--feature", "F1", expected=2)
+    invalid = process(workspace, "feature", "close", "--all", "--feature", "F1", expected=2)
     assert invalid.stderr and ledgers(workspace) == before
-    invalid = process(workspace, "clean", expected=2)
+    invalid = process(workspace, "feature", "close", expected=2)
     assert invalid.stderr and ledgers(workspace) == before
 
     lock = workspace / ".scaffold" / ".tasks.lock"
     lock_before = lock.read_bytes()
-    process(workspace, "clean", "--all", "--yes")
+    process(workspace, "feature", "close", "--all", "--yes")
     assert open_features(workspace) == []
     assert set(ledgers(workspace)) == set(before)  # closed, never deleted
     assert lock.read_bytes() == lock_before
     assert_protected(workspace, protected)
 
     closed = ledgers(workspace)
-    assert "Nothing to close" in process(workspace, "clean", "--all").stdout
-    assert "Nothing to close" in process(workspace, "clean", "--feature", "F1").stdout
+    assert "Nothing to close" in process(workspace, "feature", "close", "--all").stdout
+    assert "Nothing to close" in process(workspace, "feature", "close", "--feature", "F1").stdout
     assert ledgers(workspace) == closed
 
     # A damaged ledger is never repaired, reset or silently skipped.
@@ -231,7 +245,7 @@ def test_all_clean_confirmation_noops_and_damaged_ledgers_fail_closed(workspace)
     path = workspace / ".scaffold" / "features" / name / "ledger.jsonl"
     path.write_bytes(b"{invalid JSON\n" + closed[name])
     damaged = path.read_bytes()
-    failure = process(workspace, "clean", "--all", "--yes", expected=1)
-    assert "scaffold clean:" in failure.stderr
+    failure = process(workspace, "feature", "close", "--all", "--yes", expected=1)
+    assert "scaffold feature close:" in failure.stderr
     assert path.read_bytes() == damaged
     assert_protected(workspace, protected)

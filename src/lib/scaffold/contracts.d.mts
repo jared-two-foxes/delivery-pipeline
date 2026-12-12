@@ -137,6 +137,9 @@ export interface ScaffoldResponse {
   requirements?: RequirementsView["requirements"];
 }
 
+/** The Scaffold CLI command path for an operation, e.g. `issue` -> `["issue", "show"]`. */
+export function scaffoldCommand(operation: string): string[];
+
 export function scaffoldArguments(params: unknown): { args: string[]; input: string };
 
 export type ScaffoldResult =

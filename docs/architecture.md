@@ -205,7 +205,7 @@ needs its own accommodation here. That is the source of most special cases.
 | A task failed or was interrupted | continue with `previousAttempt` / issue handoff |
 | Checkpoint commit lost or interrupted | repeat `checkpoint_verified_task` |
 | Need to park an issue and return to design | `suspend_issue`, then `resume_issue` |
-| Never | edit the ledger by hand; run `scaffold clean` as a recovery step (it only closes a feature now); reapprove to reset history |
+| Never | edit the ledger by hand; run `scaffold feature close` (`scaffold clean`) as a recovery step (it only closes a feature now); reapprove to reset history |
 
 ## 9. Glossary
 
