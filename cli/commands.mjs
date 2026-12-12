@@ -3,10 +3,12 @@ import { accessSync, constants, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { text } from "node:stream/consumers";
+import { DEFAULT_TASK_REVIEW_MODEL } from "../src/lib/review/client.mjs";
+import { resolveRoutes } from "../src/lib/review/routing.mjs";
 import { createValidator, deliveryTools } from "../src/registry.mjs";
 import { createInvoker, projectDirectory, toolList } from "../src/lib/host/invocation.mjs";
 
-const usage = "delivery tools | schema NAME | call NAME (--stdin | --input FILE) | doctor";
+const usage = "delivery tools | schema NAME | call NAME (--stdin | --input FILE) | doctor [--review [MODEL]]";
 const invalid = (error) => ({ code: 2, body: { error } });
 
 function executable(command, cwd) {
@@ -26,7 +28,25 @@ function executable(command, cwd) {
   return null;
 }
 
-function doctor(cwd, count) {
+// Mirror review-cli provider selection. Never return credential values or contact a provider.
+function reviewCredentials(model) {
+  const copilot = ["COPILOT_API_TOKEN", "GITHUB_TOKEN", "GITHUB_COPILOT_API_KEY"];
+  const keys = new Map([
+    ["openai", ["OPENAI_API_KEY"]], ["opencode", ["OPENCODE_API_KEY"]],
+    ["anthropic", ["ANTHROPIC_API_KEY"]], ["ollama", []],
+    ["copilot", copilot], ["github-copilot", copilot],
+  ]);
+  const providers = new Set([model, ...resolveRoutes().map(route => route.model)]
+    .map(name => name.includes("/") ? name.split("/")[0].toLowerCase() : "openai"));
+  return [...providers].map(provider => {
+    const names = keys.get(provider);
+    if (!names) return { provider, ok: false, error: "Unsupported review provider" };
+    const ok = !names.length || names.some(key => process.env[key]?.trim());
+    return ok ? { provider, ok } : { provider, ok, error: "Set " + names.join(" or ") + " at runtime" };
+  });
+}
+
+function doctor(cwd, count, reviewModel) {
   const binaries = {
     git: executable("git", cwd),
     scaffold: executable("scaffold", cwd),
@@ -36,8 +56,10 @@ function doctor(cwd, count) {
   };
   const git = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" });
   const worktree = git.status === 0 ? git.stdout.trim() : null;
-  const ok = Boolean(worktree && count && Object.values(binaries).every(Boolean));
-  return { code: ok ? 0 : 1, body: { ok, cwd, worktree, binaries, tools: count, node: process.version } };
+  const review = reviewModel ? reviewCredentials(reviewModel) : undefined;
+  const ok = Boolean(worktree && count && Object.values(binaries).every(Boolean) &&
+    (!review || review.every(check => check.ok)));
+  return { code: ok ? 0 : 1, body: { ok, cwd, worktree, binaries, review, tools: count, node: process.version } };
 }
 
 export async function run(argv, {
@@ -47,6 +69,10 @@ export async function run(argv, {
   const list = toolList(tools);
   if (command === "tools" && argv.length === 1) return { code: 0, body: { tools: list } };
   if (command === "doctor" && argv.length === 1) return doctor(cwd, list.length);
+  if (command === "doctor" && name === "--review" && argv.length <= 3) {
+    if (mode !== undefined && (!mode.trim() || mode.startsWith("-") || mode.endsWith("/"))) return invalid(usage);
+    return doctor(cwd, list.length, mode ?? DEFAULT_TASK_REVIEW_MODEL);
+  }
   if (command === "schema" && argv.length === 2) {
     const tool = list.find((item) => item.name === name);
     return tool ? { code: 0, body: tool.inputSchema } : invalid(`Unknown tool: ${name}`);

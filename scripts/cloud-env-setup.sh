@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Setup script for the "delivery-pipeline" cloud environment.
-# For Codex Cloud, run this checked-in script with --codex as the task user.
+# For Codex Cloud, run this checked-in script with --codex --cli as the task user.
 # Paste into the environment's setup script field (or run as root on a fresh container).
 # Runs only on fresh container builds, not on resume.
 set -e
@@ -9,9 +9,15 @@ codex_tools_dir="$HOME/.local/share/delivery-pipeline"
 
 setup_codex() {
   local repo_dir tools_dir=$codex_tools_dir bin_dir="$HOME/.local/bin"
-  local rustup_script skill target required_tool
+  local rustup_script skill target required_tool transport=$1
+  local -a required=(node npm python3 git)
+  case "$transport" in
+    --cli) ;;
+    --mcp) required+=(codex) ;;
+    *) echo "Usage: --codex [--cli|--mcp]" >&2; return 2 ;;
+  esac
   repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-  for required_tool in codex node npm python3; do
+  for required_tool in "${required[@]}"; do
     if ! command -v "$required_tool" >/dev/null; then
       echo "Delivery setup requires '$required_tool' on PATH." >&2
       return 1
@@ -38,19 +44,33 @@ setup_codex() {
   link_codex_cli "$tools_dir/venv/bin/scaffold" "$bin_dir/scaffold"
   export PATH="$tools_dir/bin:$tools_dir/venv/bin:$bin_dir:$PATH"
   npm ci --prefix "$repo_dir"
-  node "$repo_dir/mcp/start.mjs" --check
-  codex mcp add delivery --env "PATH=$PATH" -- "$(command -v node)" "$repo_dir/mcp/start.mjs"
+  link_codex_cli "$repo_dir/cli/delivery" "$bin_dir/delivery"
+  if [ ! "$bin_dir/delivery" -ef "$repo_dir/cli/delivery" ]; then
+    echo "Delivery setup cannot replace an unrelated $bin_dir/delivery." >&2
+    return 1
+  fi
+  "$bin_dir/delivery" tools >/dev/null
+  if [ "$transport" = --mcp ]; then
+    node "$repo_dir/mcp/start.mjs" --check
+    codex mcp add delivery --env "PATH=$PATH" -- "$(command -v node)" "$repo_dir/mcp/start.mjs"
+  fi
 
   for skill in "$repo_dir"/skills/*/SKILL.md; do
     skill=$(dirname -- "$skill")
     target="$HOME/.agents/skills/${skill##*/}"
     if [ ! -e "$target" ] && [ ! -L "$target" ]; then
       ln -s -- "$skill" "$target"
+    elif [ ! "$target" -ef "$skill" ]; then
+      echo "Existing skill at $target kept. Read $skill/SKILL.md explicitly." >&2
     fi
   done
 
+  cat > "$tools_dir/env.sh" <<'ENV'
+export PATH="$HOME/.local/share/delivery-pipeline/bin:$HOME/.local/share/delivery-pipeline/venv/bin:$HOME/.local/bin:$PATH"
+ENV
   start_codex_pg "$tools_dir/postgres" || echo "WARNING: local PostgreSQL 16 setup failed" >&2
-  echo "Delivery setup complete. Registered MCP server and installed conductor, executor, review-cli, and scaffold."
+  echo "Delivery setup complete ($transport). Skills: $repo_dir/skills"
+  echo 'For each new shell: source "$HOME/.local/share/delivery-pipeline/env.sh"'
 }
 
 link_codex_cli() {
@@ -63,7 +83,7 @@ link_codex_cli() {
       return 0
     fi
     if [ -x "$2" ]; then
-      echo "Delivery setup kept existing '$2'. MCP will use '$1'." >&2
+      echo "Delivery setup kept existing '$2'. The managed PATH prefers '$1'." >&2
       return 0
     fi
     echo "Delivery setup cannot link '$2' because that path already exists." >&2
@@ -92,7 +112,10 @@ start_codex_pg() {
 if [ "${1:-}" = --codex ]; then
   set -E
   trap 'status=$?; echo "Delivery Codex setup failed at line $LINENO (exit $status)." >&2' ERR
-  setup_codex
+  if [ "$#" -gt 2 ]; then echo "Usage: --codex [--cli|--mcp]" >&2; exit 2; fi
+  # Preserve the original registration behaviour for existing --codex setups.
+  if [ "$#" -eq 1 ]; then set -- --codex --mcp; fi
+  setup_codex "$2"
   exit
 fi
 if [ "${1:-}" = --start-codex-postgres ]; then

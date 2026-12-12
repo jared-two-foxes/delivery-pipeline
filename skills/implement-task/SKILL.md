@@ -7,6 +7,9 @@ description: >
 
 # Implement one task
 
+If delivery MCP tools are unavailable, use the [CLI instructions](../../docs/codex-cloud.md)
+for the same named tools. Stop on missing prerequisites or a failed review preflight.
+
 This is the task-scoped implementation and recovery workflow. Accept an existing
 Scaffold `featureId` and `taskId` with persisted design, criteria and authorized
 feature direction. The feature-level orchestrator (`feature-delivery`)

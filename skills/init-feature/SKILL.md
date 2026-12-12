@@ -9,6 +9,9 @@ description: >
 
 # Initialize a feature
 
+If delivery MCP tools are unavailable, use the [CLI instructions](../../docs/codex-cloud.md)
+for the same named tools. Stop on missing prerequisites or a failed review preflight.
+
 ## Clean/reinitialization boundary
 
 A human may explicitly reset a feature using the separate administrative
