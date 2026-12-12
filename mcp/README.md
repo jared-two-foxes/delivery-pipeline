@@ -1,11 +1,11 @@
 # Delivery tools over MCP
 
-`server.mjs` serves the 21 delivery tools (`scaffold_tasks`, `execute_and_review`,
+`server.mjs` serves the 22 delivery tools (`scaffold_tasks`, `execute_and_review`,
 `checkpoint_verified_task`, `validate_feature`, the recovery tools, `review_changes`, ...) to any MCP host.
 Pi is served all of them. The approval tools show no dialog; the user approves in chat (see "Approvals").
-It loads the host-neutral definitions in `src/tools/*/tools.mjs`; nothing is duplicated.
-The adapter logic is `src/lib/host/mcp.mjs` (dependency-free and unit-tested); this directory only
-wires in the MCP SDK, TypeBox and a JSON Schema validator.
+The CLI and MCP server load the same tools and validator from `src/registry.mjs`.
+`src/lib/host/invocation.mjs` validates and dispatches both kinds of calls.
+`src/lib/host/mcp.mjs` handles MCP progress and projects results onto the existing wire format.
 
 Dependencies are an npm workspace of the repository root and are downloaded at setup:
 

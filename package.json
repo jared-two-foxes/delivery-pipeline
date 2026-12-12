@@ -17,8 +17,7 @@
     ]
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*",
-    "typebox": "*"
+    "@earendil-works/pi-coding-agent": "*"
   },
   "workspaces": [
     "mcp"
@@ -30,9 +29,13 @@
   "peerDependenciesMeta": {
     "@earendil-works/pi-coding-agent": {
       "optional": true
-    },
-    "typebox": {
-      "optional": true
     }
+  },
+  "bin": {
+    "delivery": "cli/delivery"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "typebox": "1.4.6"
   }
 }

@@ -1,35 +1,5 @@
-// MCP adapter: presents host-neutral tools (./tool.mjs) as Model Context Protocol tools.
-//
-// Dependency-free on purpose: it neither imports the MCP SDK nor a JSON Schema validator. The server
-// (mcp/server.mjs) injects both, so this logic is unit-testable and the neutrality guard still holds.
-//
-// What Pi did for tools that an MCP server must do itself: validate arguments against the tool's schema
-// before `execute`. The MCP SDK's low-level server does not, and workflows rely on
-// `additionalProperties: false` and required fields. `validate` is therefore mandatory, and an
-// unvalidated call can never reach a tool.
-import { defineTool } from "./tool.mjs";
-
-/** MCP `tools/list` entries. `inputSchema` is the tool's JSON Schema as-is. */
-export function mcpToolList(tools) {
-  return tools.map((tool) => {
-    defineTool(tool);
-    return {
-      name: tool.name,
-      ...(tool.label ? { title: tool.label } : {}),
-      description: tool.description,
-      inputSchema: tool.parameters,
-    };
-  });
-}
-
-const failed = (message) => ({ content: [{ type: "text", text: message }], isError: true });
-
-// Union schemas report one error per branch; show each distinct message once and keep the reply short.
-const describeErrors = (errors) => {
-  const lines = [...new Set(errors.map((e) => (typeof e === "string" ? e : `${e.instancePath || "(root)"} ${e.message}`.trim())))];
-  const shown = lines.slice(0, 8).join("; ");
-  return lines.length > 8 ? `${shown}; (+${lines.length - 8} more)` : shown;
-};
+import { createInvoker } from "./invocation.mjs";
+export { toolList as mcpToolList, projectDirectory } from "./invocation.mjs";
 
 /**
  * Build `callTool(name, args, { signal })` returning an MCP CallToolResult.
@@ -40,12 +10,7 @@ const describeErrors = (errors) => {
  * @param options.heartbeatMs  progress heartbeat interval while a tool runs (only if the call supplies `progress`).
  */
 export function createMcpCaller(tools, { cwd, validate, heartbeatMs = 15000 } = {}) {
-  if (typeof validate !== "function") throw new TypeError("createMcpCaller requires a validate(schema, value) function");
-  if (typeof cwd !== "string" || !cwd) throw new TypeError("createMcpCaller requires cwd");
-  const byName = new Map(tools.map((tool) => [defineTool(tool).name, tool]));
-  if (byName.size !== tools.length) throw new Error("Duplicate tool names");
-
-  const host = (signal) => ({ cwd, signal });
+  const invoke = createInvoker(tools, { cwd, validate });
 
   // `progress(n, message)` is supplied only when the client asked for progress (it sent a progressToken).
   // While a tool runs we send a periodic heartbeat: clients such as Pi reset their request timeout on
@@ -64,37 +29,13 @@ export function createMcpCaller(tools, { cwd, validate, heartbeatMs = 15000 } = 
   };
 
   return async function callTool(name, args, { signal, progress } = {}) {
-    const tool = byName.get(name);
-    if (!tool) return failed(`Unknown tool: ${name}`);
-    const input = args ?? {};
-    const verdict = validate(tool.parameters, input);
-    if (verdict !== true && !(Array.isArray(verdict) && verdict.length === 0)) {
-      return failed(`Invalid arguments for ${name}: ${describeErrors(Array.isArray(verdict) ? verdict : [String(verdict)])}`);
-    }
-    let result;
     const stop = heartbeat(name, progress, heartbeatMs);
     try {
-      result = await tool.execute(input, host(signal));
-    } catch (error) {
-      // Delivery tools already convert exceptions into failure envelopes; this covers any that are not wrapped.
-      return failed(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+      const result = await invoke(name, args ?? {}, { signal });
+      // No outputSchema is declared. Keep structured details off the MCP wire.
+      return { content: result.content, isError: result.isError === true };
     } finally {
       stop();
     }
-    return {
-      content: result.content,
-      isError: result.isError === true,
-      // `details` is the structured outcome. Kept off the wire as `structuredContent` because that field must
-      // match a declared outputSchema, and these tools do not declare one; the text content carries the result.
-    };
   };
-}
-
-/**
- * The repository a server should operate on. Claude Code sets CLAUDE_PROJECT_DIR (the project root) in a server's
- * environment and does not promise the working directory of a plugin server; other hosts (Pi) start the server
- * in the repository, so the process directory is the fallback. An empty value counts as unset.
- */
-export function projectDirectory(env = process.env, cwd = process.cwd()) {
-  return env.CLAUDE_PROJECT_DIR || cwd;
 }

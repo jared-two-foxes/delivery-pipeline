@@ -8,18 +8,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import Ajv from "ajv";
-import { Type } from "typebox";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createMcpCaller, mcpToolList, projectDirectory } from "../src/lib/host/mcp.mjs";
-import { createCheckpointTools } from "../src/tools/checkpoint/tools.mjs";
-import { createExecuteAndReviewTools } from "../src/tools/execute-and-review/tools.mjs";
-import { createExecutionRecoveryTools } from "../src/tools/execution-recovery/tools.mjs";
-import { createFeatureValidationTools } from "../src/tools/feature-validation/tools.mjs";
-import { createReviewTool } from "../src/tools/review/tool.mjs";
-import { createScaffoldTools } from "../src/tools/scaffold/tools.mjs";
+import { deliveryTools, createValidator } from "../src/registry.mjs";
+export { deliveryTools, createValidator };
 
 /** The plugin's version, from `.claude-plugin/plugin.json`, the single source of truth. */
 export function pluginVersion() {
@@ -29,29 +23,6 @@ export function pluginVersion() {
   } catch {
     return "0.0.0";
   }
-}
-
-/** All delivery tools. */
-export function deliveryTools() {
-  return [
-    ...createScaffoldTools(Type),
-    ...createExecuteAndReviewTools(Type),
-    ...createCheckpointTools(Type),
-    ...createFeatureValidationTools(Type),
-    ...createExecutionRecoveryTools(Type),
-    createReviewTool(Type),
-  ];
-}
-
-/** JSON Schema validation with a per-schema compile cache. `strict: false` tolerates TypeBox's extra keywords. */
-export function createValidator() {
-  const ajv = new Ajv({ strict: false, allErrors: true });
-  const compiled = new WeakMap();
-  return (schema, value) => {
-    let check = compiled.get(schema);
-    if (!check) compiled.set(schema, (check = ajv.compile(schema)));
-    return check(value) ? true : check.errors ?? ["invalid"];
-  };
 }
 
 export function createDeliveryServer({ cwd = process.cwd(), tools = deliveryTools(), heartbeatMs } = {}) {

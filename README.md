@@ -9,6 +9,7 @@ It runs across hosts from one set of tool definitions:
 
 | Host | How | Read |
 |---|---|---|
+| **Shell** | Node CLI | [CLI usage](#run-delivery-from-the-shell) |
 | **Pi** | Install as a Pi package | below |
 | **Claude Code** | Plugin: MCP server and skills | [`docs/claude-code.md`](docs/claude-code.md) |
 | **Codex Cloud** | Shared environment with Delivery MCP and skills | [Setup](#set-up-codex-cloud) |
@@ -73,9 +74,44 @@ PostgreSQL 16 is installed, setup starts a local instance for SQLx tests. To sta
 npx skills@latest add jared-two-foxes/delivery-pipeline -a <agent>   # omit -a to choose
 ```
 
-This copies only the skills (`skills/`). They call the delivery tools (`scaffold_tasks`, `execute_and_review`, ...),
-which come from the Pi extensions or the MCP server in `mcp/` (see [`docs/claude-code.md`](docs/claude-code.md)), so the
-agent must also have those configured. Update with `npx skills@latest update`.
+This copies only the skills. Configure the delivery tools through MCP or provide the
+[delivery CLI](#run-delivery-from-the-shell) for shell-based workflows.
+Update with `npx skills@latest update`.
+
+## Run delivery from the shell
+
+Run `npm ci` at the delivery-pipeline root, then add its `cli/` directory to your
+`PATH` or invoke `node /absolute/path/to/delivery-pipeline/cli/delivery`.
+Run commands in the target worktree. Both the CLI and MCP honour a non-empty
+`CLAUDE_PROJECT_DIR` first. Unset it when switching to another worktree.
+Relative input file paths are resolved from the shell's working directory.
+
+```sh
+delivery doctor
+delivery tools
+delivery schema scaffold_tasks
+echo '{"operation":"list","feature_id":"F"}' | delivery call scaffold_tasks --stdin
+delivery call scaffold_tasks --input request.json
+```
+
+Each command prints one JSON document. `tools` returns a `tools` array with names,
+descriptions and input schemas. `schema` returns the named tool's JSON Schema.
+Supply one JSON argument object to `call`, using exactly one input option.
+Calls return the same `content` and `isError` as MCP plus `details` when supplied by
+the tool. Use the exit status before reading the result. Usage and startup errors
+have an `error` field. No MCP server is needed.
+
+`doctor` reports Node version, working directory, Git worktree, tool count and
+executable paths for Git, Scaffold, Conductor, Executor and review-cli. It respects
+`CONDUCTOR_BIN`, `EXECUTOR_BIN` and `REVIEW_CLI_BIN`. It checks availability only.
+It does not exercise provider credentials, network access or version compatibility.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Successful command |
+| 1 | Unavailable dependency, failed diagnostic, unknown tool in a call, schema rejection or execution failure |
+| 2 | Invalid command syntax, unknown schema name, unreadable input or malformed JSON |
+| 130 / 143 | SIGINT / SIGTERM received. Cancellation is cooperative. Inspect persisted state before retrying a mutation. |
 
 ## Develop
 
@@ -91,6 +127,7 @@ npm test
 | `src/lib/` | Host-neutral libraries: contracts, verification, evidence, Git, and the host adapters |
 | `src/tools/` | The delivery tools: host-neutral definitions (`tools.mjs`) and the workflows behind them, shared by every host |
 | `pi/` | Pi only: the `index.ts` that registers each tool area, plus the Pi-specific extensions (`delivery-prompt`, `delivery-mcp`, `conductor`, `implement-next`, `plan`, `linear`) |
+| `cli/` | Shell commands for the same delivery tools |
 | `mcp/` | The MCP server that serves `src/tools/` to any MCP host, Pi included |
 | `skills/` | The skills, shared by every host |
 | `docs/` | Architecture and design documents |

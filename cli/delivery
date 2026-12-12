@@ -1,0 +1,22 @@
+#!/usr/bin/env node
+// Load the registry inside the error boundary so a missing dependency also produces JSON.
+const controller = new AbortController();
+let interrupted;
+for (const [name, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+  process.once(name, () => {
+    interrupted = { code, body: { error: name } };
+    controller.abort();
+    process.stdin.destroy();
+  });
+}
+
+let response;
+try {
+  const { run } = await import("./commands.mjs");
+  response = await run(process.argv.slice(2), { signal: controller.signal });
+} catch (error) {
+  response = { code: 1, body: { error: error.message } };
+}
+const { code, body } = interrupted ?? response;
+process.exitCode = code;
+console.log(JSON.stringify(body));
