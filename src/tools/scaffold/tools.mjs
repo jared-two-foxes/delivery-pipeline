@@ -2,6 +2,7 @@
 import { scaffoldTasks } from "./adapter.mjs";
 import { authenticateIssueMutation } from "../../lib/verification/issue-mutation.mjs";
 import { compactMutation } from "./compact-mutation.mjs";
+import { designOwnership, prepareFeatureOwnership } from "./feature-ownership.mjs";
 import { defineTool, toolResult, withFailureReporting } from "../../lib/host/tool.mjs";
 
 /** Host-neutral tools. `Type` is a TypeBox-style schema builder supplied by the host adapter. */
@@ -39,6 +40,7 @@ export function createScaffoldTools(Type) {
     acceptance_criteria: Type.Array(text(), { minItems: 1, description: "Task-local criteria, preserved as written" }),
     requirements: Type.Optional(Type.Array(link, { minItems: 1, description: "Requirements this task contributes to and/or verifies" })),
     requirements_rationale: Type.Optional(text()),
+    feature_ownership: Type.Optional(Type.Array(link, { minItems: 1, description: "Feature objective/constraint item ids (feature_objective-*, feature_constraint_N-*) this task owns as contributor and/or verifier; scaffold_tasks stores them in the task context" })),
     origin: Type.Optional(Type.Object({ kind: Type.Union(["ticket", "design", "review", "discovery"].map(v => Type.Literal(v))), reference: text() }, { additionalProperties: false })),
     dependencies: Type.Optional(Type.Array(text(), { uniqueItems: true })),
   }, { additionalProperties: false });
@@ -72,13 +74,18 @@ export function createScaffoldTools(Type) {
         "Completion records externally obtained task-bound PASSED evidence; Scaffold does not authenticate it. " +
         "Use summary for phase/counts/coverage; issue for one scoped context (stable requirement ids, text and roles); select/design-select for eligible scoped work; " +
         "requirements (optional payload {ids, unmapped}) for per-requirement contributors, verifiers and missing coverage. list is an explicit full-state diagnostic. Null selection never implies completion. " +
-        "Tasks carry requirements [{id, roles:[contribute|verify]}] or a requirements_rationale; design-finish refuses until every requirement has a leaf contributor and an ordered verifier.",
+        "Tasks carry requirements [{id, roles:[contribute|verify]}] or a requirements_rationale; design-finish refuses until every requirement has a leaf contributor and an ordered verifier. " +
+        "add/decompose tasks may declare feature_ownership [{id, roles}] for feature constraint/objective ids reported in coverage feature_ownership; design-finish also refuses while a feature constraint has no owning leaf contributor or ordered verifier.",
       parameters,
       async execute(params, host) {
-        const result = await scaffoldTasks(params, { directory: host.cwd, abort: host.signal }, {
+        const context = { directory: host.cwd, abort: host.signal };
+        const prepared = await prepareFeatureOwnership(params, context);
+        if (prepared.refusal) return toolResult(prepared.refusal, { isError: true });
+        const result = await scaffoldTasks(prepared.params, context, {
           authorizeIssueMutation: authenticateIssueMutation,
         });
-        const compact = compactMutation(result, await designCoverage(params, result, { directory: host.cwd, abort: host.signal }));
+        const compact = compactMutation(result, await designCoverage(params, result, context),
+          await designOwnership(params, result, context));
         return toolResult(compact, { isError: !result.ok });
       },
     })),

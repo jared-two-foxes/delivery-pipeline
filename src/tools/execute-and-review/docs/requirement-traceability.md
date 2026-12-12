@@ -16,7 +16,7 @@ Other review items keep their own prefixes and can never collide with a requirem
 | Item | Id | Source |
 |---|---|---|
 | Canonical requirement | `requirement:<id>` | Scaffold (`issue` query) |
-| Feature objective / constraint | `feature_objective-…`, `feature_constraint_<n>-…` | feature definition |
+| Feature objective / constraint | `feature_objective-…`, `feature_constraint_<n>-…` | feature definition; owners from `feature_ownership` links |
 | Task-local criterion / constraint | `issue_criterion_<task>_<n>-…`, `issue_constraint_<task>_<n>-…` | the task's contract |
 | Review finding / failed check | `finding-…`, `check-…` | retained attempts |
 | Discovery / amendment | `obligation-…` or a chosen id, `amendment-…` | `contextUpdates` |
@@ -41,6 +41,36 @@ The rendered review context lists:
 - `deferredRequirements`: ids visible to this task but assigned to other tasks. They are context only.
   This task neither satisfies nor waives them.
 
+## Feature objective and constraints: ownership and roles
+
+Scaffold keeps feature constraints as plain strings, so the pipeline names them
+(`feature_constraint_<n>-<hash>`, `feature_objective-<hash>`) and records which issue owns each one.
+At design time a task in `scaffold_tasks add`/`decompose` may carry `feature_ownership: [{id, roles}]`
+(roles `contribute` and/or `verify`). The wrapper validates the links (known ids, a child only narrows
+what its parent claims) and stores them as the last line of the task context
+(`pi.feature-ownership/v1 {"links":[...]}`); a caller can never write that line itself. Coverage
+follows the requirement rule: every feature constraint needs a leaf contributor and a verifier that is
+the same issue or ordered after it, and `design-finish` refuses with "Feature constraint coverage
+incomplete" naming each id and missing role before Scaffold runs. The root always owns the objective.
+A graph with no links at all (designed before SA-702) is legacy: the root owns every item.
+
+Every contract item in a task's review context carries exactly one `role` for that task:
+
+| Role | Meaning for the task under review | In review.request/v2 |
+|---|---|---|
+| `owned` | the task contributes to or verifies it, is the root, or is an ancestor of an owner; its own criteria and constraints | an obligation (feature items and requirements) |
+| `inherited` | a feature constraint another issue (`owners`) delivers | context only; must not be broken |
+| `deferred` | the objective or a requirement another issue (`owners`) delivers | context only; no response needed |
+
+Inherited and deferred items always name their owner issues. An invalid mapping is refused
+(`FEATURE_OWNERSHIP_INVALID`) before any role is derived. A context retained before roles existed gets
+them through one recorded `revise_contract_roles` update; its ids, text and history are unchanged.
+
+The review instruction blocks only on what the task owns. A change that contradicts an inherited
+constraint is reported as an ordinary blocking finding, which becomes a `finding-` obligation for the
+next attempt. Missing work a sibling owns is never a finding: at most a non-blocking note, needing no
+response, so a leaf that delivers exactly its designed scope passes without an `annotate`.
+
 ## Task gate
 
 A PASSED attempt also needs an explicit `verified` assessment with evidence for every required
@@ -48,6 +78,11 @@ requirement in the same review. This applies even when the task changed nothing.
 `unresolved`, a missing assessment, a bare or wrong id, or `verified` without evidence all block, and
 the result names each id and what the review said. If a requirement really belongs to another task,
 fix the mapping through the issue design. The reviewer cannot waive it.
+
+Feature objective and constraint items the task owns are held to the same rule: each needs one
+`verified` assessment with evidence, or the attempt blocks naming the id. Inherited and deferred items
+are never required. A context without roles (retained before SA-702) adds no feature obligation, so
+its request re-derives exactly.
 
 Requirement assessments are not carried between attempts. The evidence cites the completing attempt,
 so that attempt's own review must verify the requirement. Dynamic finding and check obligations keep

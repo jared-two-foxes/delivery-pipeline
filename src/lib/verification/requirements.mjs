@@ -65,6 +65,25 @@ export const reservedAssessmentIds = (context) => [
   ...(context?.obligations ?? []).map((o) => o.id),
   ...(context?.contractItems ?? []).filter((i) => typeof i.requirement !== "string").map((i) => i.id),
 ].filter((id) => typeof id === "string");
+/**
+ * Feature objective and constraint items this task owns (SA-702): they are review obligations, like required
+ * requirements, and need an explicit `verified` assessment with evidence. Inherited and deferred items stay context
+ * only. An item without a role (a context retained before roles existed) is never an obligation, so a retained
+ * request re-derives exactly.
+ */
+export const isFeatureItemId = (id) => typeof id === "string" && /^feature_(objective|constraint_\d+)-/.test(id);
+export const ownedFeatureItems = (context) =>
+  (context?.contractItems ?? []).filter((i) => isFeatureItemId(i.id) && i.role === "owned");
+/** Required feature items this review did not verify with evidence: [{id, assessed}]. */
+export function unverifiedFeatureItems(context, review) {
+  const assessments = Array.isArray(review?.obligation_assessments) ? review.obligation_assessments : [];
+  return ownedFeatureItems(context).flatMap((item) => {
+    const found = assessments.filter((a) => a?.obligation_id === item.id);
+    if (found.length === 1 && found[0].disposition === "verified" && text(found[0].evidence)) return [];
+    return [{ id: item.id, assessed: !found.length ? "not assessed" : found.length > 1 ? "assessed more than once"
+      : found[0].disposition === "verified" ? "verified without evidence" : found[0].disposition }];
+  });
+}
 /** Requirements visible to this task but assigned elsewhere: deferred, never satisfied here. */
 export const deferredRequirements = (context) => requirementItems(context).filter((i) => !i.roles?.length);
 

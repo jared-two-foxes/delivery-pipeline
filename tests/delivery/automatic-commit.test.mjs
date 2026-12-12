@@ -1489,7 +1489,9 @@ test(
     // The reviewer was asked for the stable id, never a position, and verified it.
     const item = record.args.deliveryContext.contractItems.find((i) => i.requirement === "R1");
     const binding = requirementBinding("R1", { contributors: ["F"], verifiers: ["F"] });
-    assert.deepEqual(item, { id: "requirement:R1", requirement: "R1", text: "Source says after", roles: ["contribute", "verify"], binding });
+    // The only issue owns its requirement (SA-702 contract roles).
+    assert.deepEqual(item, { id: "requirement:R1", requirement: "R1", text: "Source says after", roles: ["contribute", "verify"], binding,
+      role: "owned" });
     assert.match(record.args.requirements, /"requirements":\[\{"id":"requirement:R1"/);
     // The review.request/v2 handoff asks for the requirement by its exact id as an obligation (SA-701.1.3).
     const handed = JSON.parse(await readFile(path.join(result.checkpoint.finalizationDirectory, "review-evidence.json"), "utf8"));

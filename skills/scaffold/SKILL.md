@@ -102,6 +102,15 @@ nothing once it has children. Unknown ids, widening beyond a parent, a missing l
 missing contributors or verifiers fail with the requirement id named; fix the mapping rather than
 weakening a requirement. After each `add`/`decompose`/`design-record` the compact response lists
 `coverage.unmapped`; resolve every entry before `design-finish`, which refuses an incomplete plan.
+Feature constraints and the objective are owned the same way. A task in `add`/`decompose` may carry
+`feature_ownership: [{"id":"feature_constraint_0-…","roles":["contribute","verify"]}]` naming the
+feature items (`feature_objective-*`, `feature_constraint_N-*`) it owns. The ids and text are
+listed in the compact response's `feature_ownership.unmapped`. scaffold_tasks validates the links (known
+ids, roles, children narrow their parent) and stores them at the end of the task's context; never
+write that block yourself. Every feature constraint needs an owning leaf contributor and a verifier
+ordered after it, so `design-finish` refuses with "Feature constraint coverage incomplete" naming each
+id. Issues that do not own a constraint receive it as inherited context: they must not break it but
+are not asked to deliver it.
 Query `requirements` (optional `{ids, unmapped}`) for per-requirement contributors, verifiers,
 missing roles and evidence, or `summary` for coverage counts and plan status. Put
 `Verification:` strategy, edge cases and expected outcomes in context. Optional

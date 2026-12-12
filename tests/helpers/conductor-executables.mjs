@@ -106,6 +106,11 @@ const obligation_assessments = obligations.filter(o => o.status !== 'independent
       .split(',').filter(Boolean).map(p => p.split('=')))[r.id] ?? r.id,
     disposition: process.env.REVIEW_FIXTURE_REQUIREMENT_DISPOSITION ?? 'verified',
     evidence: process.env.REVIEW_FIXTURE_REQUIREMENT_EVIDENCE ?? 'Independent fixture inspected the change against ' + r.id })));
+// A v2 request also asks for the feature objective/constraint items the issue owns (SA-702): verify them.
+if (v2 && !process.env.REVIEW_FIXTURE_SKIP_REQUIREMENTS)
+  for (const o of request.obligations)
+    if (/^feature_(objective|constraint_\\d+)-/.test(o.id) && !obligation_assessments.some(a => a.obligation_id === o.id))
+      obligation_assessments.push({ obligation_id: o.id, disposition: 'verified', evidence: 'Independent fixture inspected the change against ' + o.id });
 // Like review-cli's completion gate on review.request/v2 (SA-700): a completion that leaves an obligation id
 // without exactly one entry is rejected inside the review, and the model completes again with the missing
 // answers. The rejection is traced so tests can see the gate caught it before any result was returned.

@@ -155,6 +155,12 @@ integrated behaviour. After each `decompose` read the compact `coverage.unmapped
 query `requirements` with `{unmapped: true}`) and fix every gap, with no new user approval,
 before `design-finish`.
 
+Map feature constraints too. Give the issue that delivers (or guards) each feature constraint a
+`feature_ownership` link (`contribute`) and give an issue ordered after it the `verify` role. Use the
+ids and text in the compact `feature_ownership.unmapped` list. Other issues see that constraint
+as inherited: they must not break it but are not reviewed for delivering it. Link the objective
+only where an issue integrates it; the root always owns it.
+
 Mandatory decomposition applies when the issue cannot be understood, implemented
 and independently verified in one bounded scope. Add immediate children with
 `decompose`; defer their internal details to their own design passes. Preserve
@@ -176,6 +182,7 @@ Continue downward until every issue has a complete design and every requirement 
 contributor and an ordered verifier, then `design-finish`. If it refuses with
 "Design coverage incomplete", the message names each requirement id and missing role: add or
 re-link issues (`design-reopen` where needed) rather than weakening a requirement.
+"Feature constraint coverage incomplete" names each unowned constraint id the same way.
 No implementation may run before this entire graph design phase completes.
 Scaffold validates structure and association, not authority or verification truth.
 

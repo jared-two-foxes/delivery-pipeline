@@ -27,6 +27,14 @@ export async function requestView(request) {
       model: flag('--model'), ...settings } };
 }
 
+// The obligation ids of the review request a v2 workflow hands review-cli ([] for review.request/v1).
+async function requestObligations(request) {
+  const underlying = command => command.args[0].endsWith('input-guard.mjs') ? JSON.parse(command.args[1]) : command;
+  const reviewCommand = underlying(request.commands.at(-1));
+  const review = JSON.parse(await readFile(reviewCommand.args[reviewCommand.args.indexOf('--request') + 1], 'utf8'));
+  return review.schema === 'review.request/v2' ? review.obligations.map(o => o.id) : [];
+}
+
 export async function domainResponse(request, response) {
   let value;
   try { value = JSON.parse(response.stdout); } catch { return response; }
@@ -69,9 +77,11 @@ export async function domainResponse(request, response) {
       if (['APPROVED', 'CHANGES_REQUESTED'].includes(review?.status)) {
         const line = view.review.requirements.split('\n').find(l => l.startsWith('{"design":'));
         const context = line ? JSON.parse(line) : null;
-        review.obligation_assessments ??= (context?.obligations ?? []).filter(o => o.status !== 'independently_verified')
-          .concat(context?.requirements ?? [])
-          .map(o => ({ obligation_id: o.id, disposition: 'verified', evidence: 'Independent fixture inspected the correction and regression output' }));
+        // A review.request/v2 also asks for the feature objective/constraint items the issue owns (SA-702).
+        const asked = await requestObligations(request);
+        review.obligation_assessments ??= [...new Set((context?.obligations ?? []).filter(o => o.status !== 'independently_verified')
+          .concat(context?.requirements ?? []).map(o => o.id).concat(asked.filter(id => /^feature_(objective|constraint_\d+)-/.test(id))))]
+          .map(id => ({ obligation_id: id, disposition: 'verified', evidence: 'Independent fixture inspected the correction and regression output' }));
       }
       if (review?.findings) review.findings = review.findings.map(f => ({
         severity: 'high', blocking: review.status === 'CHANGES_REQUESTED', ...f,
