@@ -41,7 +41,9 @@ issue* using its requirements, ancestor contracts and prerequisite context.
 Read the issue's scoped requirements (stable ids, text and roles) from `issue`/`design-select`
 rather than restating the feature definition. Say which requirements each proposed child
 contributes to or verifies, or justify it as supporting work, and name any requirement still
-without a contributor or verifier. Return a contract suitable for the delivery workflow to persist through
+without a contributor or verifier. Do the same for each feature constraint (and the objective where
+an issue integrates it): name the issue that delivers it and one ordered after it that verifies it,
+for the caller to persist as `feature_ownership` links. Other issues inherit it as context only. Return a contract suitable for the delivery workflow to persist through
 `scaffold_tasks design-record`, including a concise summary, verification
 strategy, and whether to keep the issue as a leaf or decompose it. The caller
 owns feature approval, decomposition/persistence, `design-finish`, execution,
