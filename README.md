@@ -12,7 +12,7 @@ It runs across hosts from one set of tool definitions:
 | **Shell** | Node CLI | [CLI usage](#run-delivery-from-the-shell) |
 | **Pi** | Install as a Pi package | below |
 | **Claude Code** | Plugin: MCP server and skills | [`docs/claude-code.md`](docs/claude-code.md) |
-| **Codex Cloud** | Shared environment with Delivery MCP and skills | [Setup](#set-up-codex-cloud) |
+| **Codex Cloud** | CLI or MCP with shared skills | [Setup](#set-up-codex-cloud) |
 | **Any MCP host** (e.g. VS Code) | stdio MCP server | [`mcp/README.md`](mcp/README.md) |
 
 How it fits together, and what is and is not enforced: [`docs/architecture.md`](docs/architecture.md).
@@ -46,27 +46,25 @@ fails rather than falling back to an unsigned commit. Unset by default.
 
 ## Set up Codex Cloud
 
-Add this repository to the shared environment and run the setup script from its checkout as the task user.
+From a stable delivery-pipeline checkout, run this as the task user during setup:
 
-```sh
-bash scripts/cloud-env-setup.sh --codex
+```bash
+bash scripts/cloud-env-setup.sh --codex --cli
 ```
 
-Setup requires Node.js, npm, Python with `venv`, Git, and a native build toolchain for Cargo. If Cargo is
-missing, setup installs Rust via rustup. The environment needs access to the Git repositories and package
-registries used during setup. The script registers the `delivery` stdio server and links the repository's
-skills under `~/.agents/skills`. The registration uses the checkout's absolute path, so keep the checkout at
-the same mount path in sessions using the published environment.
+This installs the CLI and links skills without registering MCP. For existing MCP
+deployments, `--codex` still registers the delivery server. In a new shell in your
+target repository run:
 
-The MCP server receives the installed tools on its `PATH`. Setup also links the executables into
-`~/.local/bin` for new shell sessions, preserving existing commands at that location.
-Configure the selected [review provider's credentials](skills/review/SKILL.md) separately in the shared
-environment. For OpenAI, bind `OPENAI_API_KEY` and allow access to `api.openai.com`.
+```bash
+source "$HOME/.local/share/delivery-pipeline/env.sh"
+delivery doctor --review
+```
 
-After publishing, check `command -v scaffold conductor executor review-cli` and `codex mcp get delivery`,
-then try a Delivery MCP tool in a new session. When
-PostgreSQL 16 is installed, setup starts a local instance for SQLx tests. To start it after a resume, run
-`bash scripts/cloud-env-setup.sh --start-codex-postgres`.
+See [Cloud setup and validation](docs/codex-cloud.md) for runtime credentials,
+explicit skill paths, the live review test and checkpoint resume checks.
+For optional PostgreSQL 16 on resume, run
+`bash scripts/cloud-env-setup.sh --start-codex-postgres` from this checkout.
 
 ## Install in other agents
 
@@ -103,8 +101,9 @@ have an `error` field. No MCP server is needed.
 
 `doctor` reports Node version, working directory, Git worktree, tool count and
 executable paths for Git, Scaffold, Conductor, Executor and review-cli. It respects
-`CONDUCTOR_BIN`, `EXECUTOR_BIN` and `REVIEW_CLI_BIN`. It checks availability only.
-It does not exercise provider credentials, network access or version compatibility.
+`CONDUCTOR_BIN`, `EXECUTOR_BIN` and `REVIEW_CLI_BIN`. Add `--review [MODEL]` to also check
+for provider credential variables without exposing their values. Neither mode tests
+network access, key validity or version compatibility.
 
 | Exit | Meaning |
 |---|---|

@@ -7,6 +7,9 @@ description: >
 
 # Autonomous feature delivery
 
+If delivery MCP tools are unavailable, use the [CLI instructions](../../docs/codex-cloud.md)
+for the same named tools. Stop on missing prerequisites or a failed review preflight.
+
 ## Cleaned or recreated feature state
 
 `scaffold clean` is a human-only administrative action, not a recovery step,
