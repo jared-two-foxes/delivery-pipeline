@@ -72,9 +72,9 @@ async function fixture(t, { requirements: featureRequirements = [{ id: "R1", tex
   await writeFile(
     path.join(bin, "scaffold"),
     "#!/usr/bin/env python3\nimport sys,os\n" +
-      'if os.environ.get("FAIL_SCAFFOLD_COMPLETE") and sys.argv[1:2] == ["complete"]: sys.exit(9)\n' +
+      'if os.environ.get("FAIL_SCAFFOLD_COMPLETE") and sys.argv[1:3] == ["issue", "complete"]: sys.exit(9)\n' +
       // Fail the Nth evidence-record call (counted across processes in a file), to interrupt a partial write.
-      'if os.environ.get("FAIL_SCAFFOLD_EVIDENCE_AT") and sys.argv[1:2] == ["evidence-record"]:\n' +
+      'if os.environ.get("FAIL_SCAFFOLD_EVIDENCE_AT") and sys.argv[1:3] == ["internal", "evidence-record"]:\n' +
       '    p = os.environ["FAIL_SCAFFOLD_EVIDENCE_COUNTER"]\n' +
       '    n = (int(open(p).read()) if os.path.exists(p) else 0) + 1\n' +
       '    open(p, "w").write(str(n))\n' +

@@ -12,7 +12,7 @@ for the same named tools. Stop on missing prerequisites or a failed review prefl
 
 ## Cleaned or recreated feature state
 
-`scaffold clean` is a human-only administrative action, not a recovery step,
+`scaffold feature close` (formerly `scaffold clean`) is a human-only administrative action, not a recovery step,
 tool or implicit initialization fallback. If the current Scaffold feature
 is missing after a reset or its `workflow.instance_id` differs from retained
 handoff/receipt authority, stop delivery. Do not reuse old attempts or approvals.

@@ -38,10 +38,10 @@ test("Scaffold guidance provides only task-state CLI inspection and no stack com
     await read("src/tools/scaffold/README.md"),
   ];
   for (const body of documents) {
-    assert.match(body, /scaffold summary --feature/);
-    assert.match(body, /scaffold issue --feature/);
-    assert.match(body, /scaffold design-select/);
-    assert.match(body, /scaffold select --feature/);
+    assert.match(body, /scaffold feature summary\s+--feature/);
+    assert.match(body, /scaffold issue show\s+--feature/);
+    assert.match(body, /scaffold design\s+select/);
+    assert.match(body, /scaffold issue select\s+--feature/);
     assert.match(body, /scaffold_tasks/);
     for (const [, commands] of body.matchAll(/```(?:sh|bash|shell)?\n([\s\S]*?)```/g)) {
       assert.doesNotMatch(commands, /\bscaffold\s+(?:stack|status)\b/);

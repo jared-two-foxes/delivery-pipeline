@@ -15,14 +15,15 @@ Never edit state files directly.
 
 
 
-**Operator-only reset:** `scaffold clean --feature ID` (or explicit `--all`)
+**Operator-only reset:** `scaffold feature close --feature ID` (or explicit `--all`; also
+available as the older `scaffold clean`)
 is a destructive administrative CLI outside the native `scaffold_tasks`
 contract. Never invoke it autonomously, to recover blocked work, to bypass a
 checkpoint/review, or to clear execution attempts. Only an operator may run it
 after dry-run/confirmation or with their own explicit `--yes`. It only appends a
 `feature-close` entry to the selected feature's ledger: nothing is deleted, and the lock,
 Git work, source files and retained receipts are left intact. Cleaning invalidates active agent workflow authority, so stop stale
-sessions/handoffs. A new `scaffold init` gets a distinct feature instance ID even
+sessions/handoffs. A new `scaffold feature init` gets a distinct feature instance ID even
 if the ticket, design and Git baseline are identical; complete
 `init-feature` and obtain *fresh* direction approval before work.
 Never treat earlier receipts as eligible for checkpoint or continuation.
@@ -32,10 +33,12 @@ There is **one** supported work-tracking model: the schema-3 recursive
 feature/task graph (a ledger per feature). The former LIFO criteria stack is retired; never run
 `scaffold stack` or `scaffold status` or use `.criteria-stack.json` as an
 alternate state source. Historical stack files are not migrated or deleted.
-The task-only CLI supports `scaffold summary --feature ID`,
-`scaffold issue --feature ID --task ID`, `scaffold design-select
---feature ID`, and `scaffold select --feature ID`. Inside the agent, use the
-matching native `scaffold_tasks` operations rather than shelling out.
+The task-only CLI groups its commands under `feature`, `design`, `issue` and
+`internal` (see `scaffold <group> --help`). It supports `scaffold feature summary
+--feature ID`, `scaffold issue show --feature ID --task ID`, `scaffold design
+select --feature ID`, and `scaffold issue select --feature ID`. Inside the agent,
+use the matching native `scaffold_tasks` operations (`summary`, `issue`,
+`design-select`, `select`) rather than shelling out.
  Native tools never automatically select the next
 issue, generate code, retry implementation or claim verification from bookkeeping.
 Use `init-feature` for ticket/requirements intake, approval, decomposition

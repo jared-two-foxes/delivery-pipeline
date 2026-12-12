@@ -158,6 +158,9 @@ Claude Code resolves the bare names against the tool list it is shown, and a ski
 `delivery-pipeline:<skill>`. After changing how a skill refers to a skill or tool, check it in a live session with
 `claude --plugin-dir /path/to/delivery-pipeline`.
 
+The pipeline calls Scaffold's grouped CLI (`scaffold feature list`, `scaffold issue start`, ...), so it needs a
+Scaffold that has the `feature`, `design`, `issue` and `internal` command groups.
+
 Tests that drive the real Scaffold CLI need it installed (CI checks out `jared-two-foxes/scaffold`; set
 `SCAFFOLD_SOURCE` to a checkout). Without it those tests fail or skip; the rest run standalone.
 

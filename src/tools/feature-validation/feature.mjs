@@ -20,6 +20,7 @@ import { snapshot } from '../../lib/git/snapshot.mjs';
 import { foreignHistoryRequirements, verifyHistory } from '../../lib/verification/history.mjs';
 import { ledgerCheckpoints } from '../../lib/verification/checkpoints.mjs';
 import { scaffoldTasks, invoke, checkStatePaths } from '../scaffold/adapter.mjs';
+import { scaffoldCommand } from '../../lib/scaffold/contracts.mjs';
 import { reviewChanges } from '../../lib/review/adapter.mjs';
 import {
   planFor,
@@ -55,12 +56,12 @@ async function state(repository, featureId, options) {
 export async function lifecycle(repository, operation, featureId, payload, options) {
   await checkStatePaths(repository);
   // Final-validation bookkeeping is an internal, bounded operation; do not
-  // expose it via the native scaffold_tasks allowlist. Scaffold's task CLI
-  // actions now live at the top level (no retired "tasks" prefix).
+  // expose it via the native scaffold_tasks allowlist. Scaffold groups these
+  // under `scaffold internal`.
   requireValue(['validation-start', 'validation-record', 'validation-invalidate', 'validation-accept'].includes(operation),
     'Unsupported internal Scaffold validation transition');
   const response = await (options.scaffoldOptions?.invokeScaffold ?? invoke)('scaffold',
-    [operation, '--feature=' + featureId, '--input', '-'],
+    [...scaffoldCommand(operation), '--feature=' + featureId, '--input', '-'],
     { cwd: repository, input: JSON.stringify(payload) });
   requireValue(response.code === 0, 'Scaffold validation transition failed: ' + response.stderr?.slice(0, 4000));
   const data = JSON.parse(response.stdout);

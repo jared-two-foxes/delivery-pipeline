@@ -101,7 +101,7 @@ The entry `type` is the action. Existing Scaffold actions are unchanged in meani
 | `delivery-record` | delivery journal events (references still opaque; see section 9) |
 | `validation-start`, `validation-record`, `validation-invalidate` | validation history and feature evidence |
 | `artifact-put`, `artifact-get` | store and read blobs (no entry is appended) |
-| `feature-close` | `scaffold clean` |
+| `feature-close` | `scaffold feature close` (`scaffold clean`) |
 
 Not yet a separate entry type: `amendment.approved`. Pi's `delivery-amendment` evidence is stored as an
 artifact and cited by the delivery journal's `apply_amendment` update.

@@ -183,7 +183,7 @@ test("an interrupted evidence carry-over keeps the recorded rewrite and a repeat
   // Fail the second evidence-equivalence, after the rewrite and the first equivalence were recorded.
   let equivalences = 0;
   const failing = { scaffoldOptions: { invokeScaffold: async (program, args, options) => {
-    if (args[0] === "evidence-equivalence" && ++equivalences === 2)
+    if (args.slice(0, 2).join(" ") === "internal evidence-equivalence" && ++equivalences === 2)
       return { code: 1, stdout: "", stderr: JSON.stringify({ schema_version: 3, error: "simulated interruption" }) };
     return invoke(program, args, options);
   } } };
@@ -218,7 +218,7 @@ test("a retained verification resumes after a lost response without re-running a
   f.g("rebase", "-q", "main");
   // The first run stores its verification, then the Scaffold call is made to fail (response lost).
   const failing = await f.rewrite({}, { scaffoldOptions: { invokeScaffold: async (program, args, options) => {
-    if (args[0] === "history-rewrite") return { code: 1, stdout: "", stderr: '{"schema_version":3,"error":"injected"}' };
+    if (args.slice(0, 2).join(" ") === "internal history-rewrite") return { code: 1, stdout: "", stderr: '{"schema_version":3,"error":"injected"}' };
     const { invoke } = await import("../../src/tools/scaffold/adapter.mjs");
     return invoke(program, args, options);
   } } });

@@ -3,7 +3,7 @@
 // lifecycle operations.
 import { realpath } from "node:fs/promises";
 import { invoke } from "./process.mjs";
-import { scaffoldArguments, validateResponse } from "./contracts.mjs";
+import { scaffoldArguments, scaffoldCommand, validateResponse } from "./contracts.mjs";
 
 /**
  * Run one Scaffold operation in `repository` and return its parsed response.
@@ -33,9 +33,9 @@ export async function scaffoldCall(repository, params, options = {}) {
   return data;
 }
 
-/** Open feature ids in the repository, from `scaffold features`. */
+/** Open feature ids in the repository, from `scaffold feature list`. */
 export async function openFeatureIds(repository, options = {}) {
-  const response = await (options.invokeScaffold ?? invoke)("scaffold", ["features"], {
+  const response = await (options.invokeScaffold ?? invoke)("scaffold", scaffoldCommand("features"), {
     cwd: await realpath(repository),
     input: "",
   });

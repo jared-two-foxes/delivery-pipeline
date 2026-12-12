@@ -6,6 +6,7 @@ import { mkdtemp, writeFile, readFile, readdir, mkdir, rm, chmod, symlink, realp
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { scaffoldTasks, checkStatePaths, buildCommand, OPERATIONS } from '../../src/tools/scaffold/adapter.mjs';
+import { scaffoldCommand } from '../../src/lib/scaffold/contracts.mjs';
 
 import { designCoverage } from '../../src/tools/scaffold/tools.mjs';
 import { compactMutation } from '../../src/tools/scaffold/compact-mutation.mjs';
@@ -76,10 +77,10 @@ test('every operation constructs one exact CLI invocation and JSON stdin', async
       authorizeIssueMutation: async () => {},
       invokeScaffold: async (program, args, options) => {
         // Guarded operations first read the feature through the CLI (Pi never reads Scaffold files).
-        if (args[0] === 'list' && operation !== 'list') return response('list');
+        if (args.slice(0, 2).join(' ') === 'internal snapshot' && operation !== 'list') return response('list');
         calls++;
         assert.equal(program, 'scaffold');
-        const expected = [operation, '--feature=F1'];
+        const expected = [...scaffoldCommand(operation), '--feature=F1'];
         if (request.task_id) expected.push('--task=T1');
         if (request.reason) expected.push('--reason=Explicit decision');
         // `requirements` is a flag-based query: ids and the unmapped filter are arguments, never stdin.
@@ -100,13 +101,34 @@ test('every operation constructs one exact CLI invocation and JSON stdin', async
   assert.equal(await readFile(path.join(dir, 'application.txt'), 'utf8'), 'unchanged');
 });
 
+test('operations use Scaffold\'s grouped command paths', () => {
+  const expected = {
+    init: 'feature init', summary: 'feature summary', features: 'feature list',
+    'design-select': 'design select', add: 'design add', decompose: 'design decompose',
+    'design-record': 'design record', 'design-finish': 'design finish',
+    'design-reopen': 'design reopen', 'design-revise': 'design revise',
+    issue: 'issue show', select: 'issue select', start: 'issue start', complete: 'issue complete',
+    block: 'issue block', fail: 'issue fail', retry: 'issue retry',
+    list: 'internal snapshot', requirements: 'requirements',
+    ...Object.fromEntries(['direction-approve', 'issue-resume', 'checkpoint-record', 'delivery-record',
+      'attempt-record', 'evidence-record', 'evidence-equivalence', 'history-foreign', 'history-rewrite',
+      'failure-record', 'artifact-put', 'artifact-get', 'validation-start', 'validation-record',
+      'validation-invalidate', 'validation-accept'].map(action => [action, 'internal ' + action])),
+  };
+  for (const [operation, command] of Object.entries(expected))
+    assert.equal(scaffoldCommand(operation).join(' '), command, operation);
+  for (const operation of OPERATIONS) assert.ok(operation in expected, operation);
+  // Hidden compatibility aliases and the operator-only close are never agent routes.
+  for (const operation of ['next', 'design-next', 'clean']) assert.throws(() => scaffoldCommand(operation), /No Scaffold CLI command/);
+});
+
 test('payloads and free-text arguments are literal, not shell interpolation', () => {
   const payload = { ...feature, context: 'Quotes " and newline\n$(touch unsafe); `command`' };
   payload.design_ref = 'sha256:' + createHash('sha256').update(payload.context).digest('hex');
   const built = buildCommand({ ...params('init'), payload });
   assert.equal(built.input, JSON.stringify(payload));
   assert.deepEqual(JSON.parse(built.input), payload);
-  assert.deepEqual(buildCommand({ ...params('list'), feature_id: '-literal' }).args, ['list', '--feature=-literal']);
+  assert.deepEqual(buildCommand({ ...params('list'), feature_id: '-literal' }).args, ['internal', 'snapshot', '--feature=-literal']);
   assert.deepEqual(buildCommand({ ...params('block'), reason: '--literal; $(x)' }).args.slice(-1), ['--reason=--literal; $(x)']);
 });
 
@@ -138,7 +160,7 @@ test('nonzero exits retain structured stderr and never retry or complete', async
   const dir = await fixture(t);
   for (const failure of [
     { code: 1, stdout: '', stderr: '{"schema_version":1,"error":"Unknown feature"}' },
-    { code: 2, stdout: '', stderr: 'usage: scaffold summary ...' },
+    { code: 2, stdout: '', stderr: 'usage: scaffold feature summary ...' },
     { code: null, stdout: '', stderr: 'terminated' },
   ]) {
     let calls = 0;
@@ -256,7 +278,7 @@ test('regular ledger directory and lock file allow safe CLI access', async t => 
   const result = await scaffoldTasks(params('list'), { directory: dir }, {
     invokeScaffold: async (_program, args) => {
       commands++;
-      assert.equal(args[0], 'list');
+      assert.deepEqual(args.slice(0, 2), ['internal', 'snapshot']);
       return response('list');
     },
   });

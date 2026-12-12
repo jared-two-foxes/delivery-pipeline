@@ -76,10 +76,10 @@ Pi uses the native `scaffold_tasks` extension. To inspect the same graph from a
 terminal, use the supported task-only CLI:
 
 ```sh
-scaffold summary --feature SA-585
-scaffold issue --feature SA-585 --task SA-585
-scaffold design-select --feature SA-585
-scaffold select --feature SA-585
+scaffold feature summary --feature SA-585
+scaffold issue show --feature SA-585 --task SA-585
+scaffold design select --feature SA-585
+scaffold issue select --feature SA-585
 ```
 
 State lives only in one append-only ledger per feature instance, `.scaffold/features/<feature>.<instance>/ledger.jsonl` (schema version 3); the task-only
