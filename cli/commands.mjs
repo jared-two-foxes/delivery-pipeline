@@ -30,13 +30,19 @@ function executable(command, cwd) {
 
 // Mirror review-cli provider selection. Never return credential values or contact a provider.
 function reviewCredentials(model) {
-  const copilot = ["COPILOT_API_TOKEN", "GITHUB_TOKEN", "GITHUB_COPILOT_API_KEY"];
+  // review-cli skips an empty COPILOT_API_TOKEN, but only falls back from an absent GITHUB_TOKEN.
+  const copilot = process.env.COPILOT_API_TOKEN ? ["COPILOT_API_TOKEN"]
+    : process.env.GITHUB_TOKEN !== undefined ? ["GITHUB_TOKEN"]
+    : ["COPILOT_API_TOKEN", "GITHUB_TOKEN", "GITHUB_COPILOT_API_KEY"];
   const keys = new Map([
     ["openai", ["OPENAI_API_KEY"]], ["opencode", ["OPENCODE_API_KEY"]],
     ["anthropic", ["ANTHROPIC_API_KEY"]], ["ollama", []],
     ["copilot", copilot], ["github-copilot", copilot],
   ]);
-  const providers = new Set([model, ...resolveRoutes().map(route => route.model)]
+  const models = model === undefined
+    ? [DEFAULT_TASK_REVIEW_MODEL, ...resolveRoutes().map(route => route.model)]
+    : [model];
+  const providers = new Set(models
     .map(name => name.includes("/") ? name.split("/")[0].toLowerCase() : "openai"));
   return [...providers].map(provider => {
     const names = keys.get(provider);
@@ -46,7 +52,7 @@ function reviewCredentials(model) {
   });
 }
 
-function doctor(cwd, count, reviewModel) {
+function doctor(cwd, count, review) {
   const binaries = {
     git: executable("git", cwd),
     scaffold: executable("scaffold", cwd),
@@ -56,7 +62,6 @@ function doctor(cwd, count, reviewModel) {
   };
   const git = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" });
   const worktree = git.status === 0 ? git.stdout.trim() : null;
-  const review = reviewModel ? reviewCredentials(reviewModel) : undefined;
   const ok = Boolean(worktree && count && Object.values(binaries).every(Boolean) &&
     (!review || review.every(check => check.ok)));
   return { code: ok ? 0 : 1, body: { ok, cwd, worktree, binaries, review, tools: count, node: process.version } };
@@ -71,7 +76,7 @@ export async function run(argv, {
   if (command === "doctor" && argv.length === 1) return doctor(cwd, list.length);
   if (command === "doctor" && name === "--review" && argv.length <= 3) {
     if (mode !== undefined && (!mode.trim() || mode.startsWith("-") || mode.endsWith("/"))) return invalid(usage);
-    return doctor(cwd, list.length, mode ?? DEFAULT_TASK_REVIEW_MODEL);
+    return doctor(cwd, list.length, reviewCredentials(mode));
   }
   if (command === "schema" && argv.length === 2) {
     const tool = list.find((item) => item.name === name);

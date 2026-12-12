@@ -15,7 +15,7 @@ existing MCP settings alone. Use a fresh environment without a registered delive
 server for the CLI trial. The legacy `--codex` and explicit `--codex --mcp` modes also
 register the server. Keep the checkout mounted on resume. Setup needs Git, Node.js,
 npm, Python with venv, a native Rust build toolchain and access to the Git repositories
-and package registries. It installs rustup if needed. PostgreSQL 16 is optional.
+and package registries. It installs rustup if needed. Set `DELIVERY_SKIP_POSTGRES=1` to skip optional PostgreSQL 16 setup.
 
 ## Use the CLI from a skill
 
@@ -43,13 +43,14 @@ Never retry a mutation just because the shell was interrupted.
 
 Before executing a task, run `delivery doctor --review` for the default task model
 or `delivery doctor --review MODEL` for the explicit `reviewModel` being passed.
-Repeat for any escalation models. This checks runtime credentials for the named
-provider and configured size routes without sending requests. It does not select
+Repeat for any escalation models. With no model, the check covers the default
+provider and configured size routes. An explicit model bypasses size routing and
+checks only its provider. No requests are sent. It does not select
 the model, validate the key or prove network access. A nonzero exit blocks the trial.
 The default task and size routes require `OPENCODE_API_KEY` and agent access to
 `opencode.ai` unless the provider root is overridden. For an OpenAI-only task,
-supply `OPENAI_API_KEY`, allow `api.openai.com`, set `REVIEW_MODEL_ROUTES='[]'`
-and explicitly pass the OpenAI model. `REVIEW_MODEL` alone does not change task
+supply `OPENAI_API_KEY`, allow `api.openai.com` and explicitly pass the OpenAI
+model to both the check and the task. `REVIEW_MODEL` alone does not change task
 review. Use an approved runtime credential mechanism. Setup-only secrets are
 unavailable during execution. Never persist credentials in the checkout or env.sh.
 

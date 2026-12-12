@@ -68,7 +68,9 @@ setup_codex() {
   cat > "$tools_dir/env.sh" <<'ENV'
 export PATH="$HOME/.local/share/delivery-pipeline/bin:$HOME/.local/share/delivery-pipeline/venv/bin:$HOME/.local/bin:$PATH"
 ENV
-  start_codex_pg "$tools_dir/postgres" || echo "WARNING: local PostgreSQL 16 setup failed" >&2
+  if [ "${DELIVERY_SKIP_POSTGRES:-0}" != 1 ]; then
+    start_codex_pg "$tools_dir/postgres" || echo "WARNING: local PostgreSQL 16 setup failed" >&2
+  fi
   echo "Delivery setup complete ($transport). Skills: $repo_dir/skills"
   echo 'For each new shell: source "$HOME/.local/share/delivery-pipeline/env.sh"'
 }

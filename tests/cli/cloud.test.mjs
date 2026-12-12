@@ -20,7 +20,7 @@ test("cloud setup installs without registering MCP and preserves legacy registra
   stub("cargo", 'mkdir -p "$3/bin"; for tool in conductor executor review-cli; do cp /bin/true "$3/bin/$tool"; done');
   stub("python3", 'mkdir -p "$3/bin"; cp /bin/true "$3/bin/python"; cp /bin/true "$3/bin/scaffold"');
   stub("codex", 'echo "$*" >> "$HOME/registrations"');
-  const env = { ...process.env, PATH: home + ":" + process.env.PATH, HOME: home };
+  const env = { ...process.env, PATH: home + ":" + process.env.PATH, HOME: home, DELIVERY_SKIP_POSTGRES: "1" };
   const setup = (...args) => execFileSync("bash", [fileURLToPath(new URL("../../scripts/cloud-env-setup.sh", import.meta.url)),
     "--codex", ...args], { env, stdio: "pipe" });
   const registrations = path.join(home, "registrations");
@@ -35,10 +35,13 @@ test("cloud setup installs without registering MCP and preserves legacy registra
   assert.match(readFileSync(registrations, "utf8"), /^mcp add delivery /);
 });
 
-test("review preflight checks active routes without printing credentials", () => {
+test("review preflight checks active routes without printing credentials", t => {
+  const home = mkdtempSync(path.join(tmpdir(), "delivery-credentials-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
   const check = (vars, ...models) => {
     const result = spawnSync(process.execPath, [delivery, "doctor", "--review", ...models], {
-      encoding: "utf8", env: { ...process.env, CLAUDE_PROJECT_DIR: "", OPENCODE_API_KEY: "",
+      encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_PROJECT_DIR: "", OPENCODE_API_KEY: "",
+        COPILOT_API_TOKEN: undefined, GITHUB_TOKEN: undefined, GITHUB_COPILOT_API_KEY: undefined,
         REVIEW_MODEL_ROUTES: "", OPENAI_API_KEY: "sensitive-example", ...vars },
     });
     assert.doesNotMatch(result.stdout + result.stderr, /sensitive-example/);
@@ -47,9 +50,17 @@ test("review preflight checks active routes without printing credentials", () =>
   const missing = check({});
   assert.equal(missing.ok, false);
   assert.match(missing.review[0].error, /OPENCODE_API_KEY/);
-  assert.deepEqual(check({}, "openai/example").review, [{ provider: "openai", ok: true }]);
-  assert.equal(check({ REVIEW_MODEL_ROUTES: '[{"model":"opencode/example","minFiles":2}]' },
-    "openai/example").review[1].ok, false);
+  const routes = { REVIEW_MODEL_ROUTES: '[{"model":"anthropic/example","minFiles":2}]', ANTHROPIC_API_KEY: "" };
+  assert.equal(check(routes).review[1].ok, false);
+  for (const vars of [routes, { REVIEW_MODEL_ROUTES: undefined }, { REVIEW_MODEL_ROUTES: "invalid" }]) {
+    assert.deepEqual(check(vars, "openai/example").review, [{ provider: "openai", ok: true }]);
+  }
+  const fallback = { GITHUB_COPILOT_API_KEY: "sensitive-example" };
+  assert.equal(check(fallback, "copilot/example").review[0].ok, true);
+  const shadowed = { ...fallback, GITHUB_TOKEN: "" };
+  assert.equal(check(shadowed, "copilot/example").review[0].ok, false);
+  assert.equal(check({ ...shadowed, COPILOT_API_TOKEN: "sensitive-example" }, "github-copilot/example").review[0].ok, true);
+  assert.equal(check({ COPILOT_API_TOKEN: "", GITHUB_TOKEN: "sensitive-example" }, "copilot/example").review[0].ok, true);
 });
 
 // The synthetic approval applies only to this temporary repository. A live request
