@@ -4,10 +4,12 @@
   "private": true,
   "type": "module",
   "description": "MCP server exposing the Pi delivery tools (scaffold, execute_and_review, checkpoint, validation, recovery, review) to any MCP host.",
-  "bin": { "delivery-pipeline-mcp": "./start.mjs" },
+  "bin": {
+    "delivery-pipeline-mcp": "./start.mjs"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "ajv": "8.20.0",
-    "typebox": "1.4.6"
+    "delivery-typebox": "npm:typebox@1.4.6"
   }
 }

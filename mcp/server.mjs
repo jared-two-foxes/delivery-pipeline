@@ -15,10 +15,10 @@ import { createMcpCaller, mcpToolList, projectDirectory } from "../src/lib/host/
 import { deliveryTools, createValidator } from "../src/registry.mjs";
 export { deliveryTools, createValidator };
 
-/** The plugin's version, from `.claude-plugin/plugin.json`, the single source of truth. */
+/** The plugin's version, from the root `package.json`, the single source of truth. */
 export function pluginVersion() {
   try {
-    const manifest = fileURLToPath(new URL("../.claude-plugin/plugin.json", import.meta.url));
+    const manifest = fileURLToPath(new URL("../package.json", import.meta.url));
     return JSON.parse(readFileSync(manifest, "utf8")).version ?? "0.0.0";
   } catch {
     return "0.0.0";

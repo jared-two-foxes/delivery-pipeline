@@ -12,11 +12,14 @@ It runs across hosts from one set of tool definitions:
 | **Shell** | Node CLI | [CLI usage](#run-delivery-from-the-shell) |
 | **Pi** | Install as a Pi package | below |
 | **Claude Code** | Plugin: MCP server and skills | [`docs/claude-code.md`](docs/claude-code.md) |
+| **Codex CLI** | Skills-only plugin with a separate runtime | [Install and upgrade](docs/packaging.md) |
 | **Codex Cloud** | CLI or MCP with shared skills | [Setup](#set-up-codex-cloud) |
 | **Any MCP host** (e.g. VS Code) | stdio MCP server | [`mcp/README.md`](mcp/README.md) |
 
 How it fits together, and what is and is not enforced: [`docs/architecture.md`](docs/architecture.md).
 The workflow: [`docs/workflow-overview.md`](docs/workflow-overview.md).
+
+See [Shared skills and releases](docs/packaging.md) for installation, transport selection, upgrades and version checks.
 
 ## Install in Pi
 
@@ -136,9 +139,9 @@ Dependencies point one way: `src/lib` imports nothing from `src/tools` or `pi`, 
 
 ### Editing skills
 
-`skills/` is the only copy of the skills, and Claude Code, Pi and `npx skills add` all read it directly. There is no
-generated output and no build step, so edit the files in `skills/` and commit them. To keep one text valid for every
-host:
+`skills/` is the only source. Claude Code, Pi and `npx skills add` read it directly.
+The Codex build copies it into an isolated marketplace. Rebuild with `npm run package:codex`
+after changes. Commit the sources only. To keep one text valid for every host:
 
 - Refer to another skill by name: ``the `implement-task` skill``. Do not write `/skill:implement-task` or
   `/delivery-pipeline:implement-task`.
