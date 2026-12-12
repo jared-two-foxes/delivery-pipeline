@@ -1,5 +1,6 @@
 import Ajv from "ajv";
-import { Type } from "typebox";
+// Pi supplies its own typebox peer to extensions. Standalone tools use the pinned alias.
+import { Type } from "delivery-typebox";
 import { createCheckpointTools } from "./tools/checkpoint/tools.mjs";
 import { createExecuteAndReviewTools } from "./tools/execute-and-review/tools.mjs";
 import { createExecutionRecoveryTools } from "./tools/execution-recovery/tools.mjs";

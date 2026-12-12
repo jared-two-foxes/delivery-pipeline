@@ -9,5 +9,8 @@
         "${CLAUDE_PLUGIN_ROOT}/mcp/start.mjs"
       ]
     }
+  },
+  "author": {
+    "name": "jared-two-foxes"
   }
 }

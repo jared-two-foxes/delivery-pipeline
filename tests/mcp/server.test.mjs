@@ -132,7 +132,7 @@ test("launcher without dependencies exits 1 with a one-line fix on stderr and no
   const run = spawnSync(process.execPath, [path.join(root, "mcp/start.mjs")], { encoding: "utf8", timeout: 30000 });
   assert.equal(run.status, 1);
   assert.equal(run.stdout, "", "stdout is the MCP protocol channel and must stay clean");
-  assert.match(run.stderr, /dependencies are not installed \(missing: @modelcontextprotocol\/sdk, ajv, typebox\)/);
+  assert.match(run.stderr, /dependencies are not installed \(missing: @modelcontextprotocol\/sdk, ajv, delivery-typebox\)/);
   assert.match(run.stderr, /npm ci --prefix/);
   assert.doesNotMatch(run.stderr, /ERR_MODULE_NOT_FOUND|node:internal/, "no raw module-resolution stack trace");
 });
