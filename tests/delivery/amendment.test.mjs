@@ -28,7 +28,8 @@ test("a user can override a recorded constraint before the first attempt", { ski
     objective: "Ship it",
     requirements: [{ id: "R1", text: "Works" }],
     constraints: [],
-    tasks: { T: { acceptance_criteria: ["Issue works"], constraints: ["Resolve SA-588 final validation first"], attempts, delivery, designs: [design] } },
+    // Scaffold `list` task records carry their id and parent (SA-702 derives contract roles from the graph).
+    tasks: { T: { id: "T", parent_id: null, dependencies: [], acceptance_criteria: ["Issue works"], constraints: ["Resolve SA-588 final validation first"], attempts, delivery, designs: [design] } },
   });
   suite.mock.module("../../src/lib/scaffold/client.mjs", {
     namedExports: {

@@ -169,6 +169,11 @@ mapped to the wrong issue, correct the mapping through the issue design. On succ
 tools record the requirement evidence in Scaffold before completion; never call Scaffold for it.
 `REQUIREMENT_SCOPE_CHANGED` at finalization means the mapping changed after review: run the issue
 again under the current design. See src/tools/execute-and-review/docs/requirement-traceability.md.
+Feature objective and constraint items carry a role for the issue: `owned` ones are obligations held
+to the same rule; `inherited` constraints must not be broken (a breach is an ordinary blocking finding);
+`deferred` items and work a sibling owns need no response. A review note about missing sibling work
+is informational: do not annotate or correct for it. If an item is owned by the wrong issue, fix the
+`feature_ownership` mapping through the issue design.
 
 Empty operations support verification-only continuation. Optional
 checkEnvironmentInputs declares non-secret files, variables and executables for
