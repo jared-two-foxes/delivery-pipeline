@@ -45,7 +45,7 @@ if (command === "codex") {
     name, version, description, license,
   });
   for (const file of ["skills", "LICENSE", "docs/codex-cloud.md", "src/tools/review/README.md",
-    "src/tools/execute-and-review/docs"]) {
+    "src/tools/execute-and-review/docs", "src/tools/execute-and-review/RECOVERY.md"]) {
     cpSync(join(root, file), join(plugin, file), {
       recursive: true,
       filter(source) {

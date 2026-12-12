@@ -66,7 +66,12 @@ test("Codex ships the shared skill sources and references without loading anothe
     assert.equal(skill, read(join(root, "skills", name, "SKILL.md")));
     assert.equal(skill.match(/^name: (.+)$/m)?.[1], name);
     assert.match(skill, /^description: .+/m);
-    for (const [, link] of skill.matchAll(/\]\(([^):]+\.md)\)/g)) {
+  }
+  // Follow links in supporting documents as well as the skill entry points.
+  for (const name of readdirSync(plugin, { recursive: true })) {
+    if (!name.endsWith(".md")) continue;
+    const file = join(plugin, name);
+    for (const [, link] of read(file).matchAll(/\]\(([^):]+\.md)\)/g)) {
       assert.ok(existsSync(resolve(dirname(file), link)), name + ": " + link);
     }
   }
