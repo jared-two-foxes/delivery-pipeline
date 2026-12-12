@@ -391,10 +391,68 @@ export function validateRequest(params) {
   }
   return { ...params, payload };
 }
+// Scaffold's grouped CLI (`scaffold <group> <subcommand>`): each operation's command path.
+// `requirements` has no group. The flat names still work in Scaffold, but are compatibility routes.
+const COMMAND_GROUPS = {
+  feature: { features: "list", init: "init", summary: "summary" },
+  design: {
+    "design-select": "select",
+    add: "add",
+    decompose: "decompose",
+    "design-record": "record",
+    "design-finish": "finish",
+    "design-reopen": "reopen",
+    "design-revise": "revise",
+  },
+  issue: {
+    issue: "show",
+    select: "select",
+    start: "start",
+    complete: "complete",
+    block: "block",
+    fail: "fail",
+    retry: "retry",
+  },
+  internal: Object.fromEntries(
+    [
+      ["list", "snapshot"],
+      ...[
+        "direction-approve",
+        "issue-resume",
+        "checkpoint-record",
+        "delivery-record",
+        "attempt-record",
+        "evidence-record",
+        "evidence-equivalence",
+        "history-foreign",
+        "history-rewrite",
+        "validation-start",
+        "validation-record",
+        "validation-invalidate",
+        "validation-accept",
+        "failure-record",
+        "artifact-put",
+        "artifact-get",
+      ].map((action) => [action, action]),
+    ],
+  ),
+};
+const COMMANDS = new Map([
+  ["requirements", ["requirements"]],
+  ...Object.entries(COMMAND_GROUPS).flatMap(([group, members]) =>
+    Object.entries(members).map(([action, subcommand]) => [action, [group, subcommand]]),
+  ),
+]);
+/** The Scaffold CLI command path for an operation, e.g. `issue` -> `["issue", "show"]`. */
+export function scaffoldCommand(operation) {
+  const command = COMMANDS.get(operation);
+  if (!command) throw new Error("No Scaffold CLI command for operation: " + operation);
+  return [...command];
+}
 /** CLI arguments and stdin for a validated request; `requirements` is a flag-based query. */
 export function scaffoldArguments(params) {
   const { operation, feature_id, task_id, reason, payload } = validateRequest(params);
-  const args = [operation, "--feature=" + feature_id];
+  const args = [...scaffoldCommand(operation), "--feature=" + feature_id];
   if (task_id !== undefined) args.push("--task=" + task_id);
   if (reason !== undefined) args.push("--reason=" + reason);
   if (operation === "requirements") {

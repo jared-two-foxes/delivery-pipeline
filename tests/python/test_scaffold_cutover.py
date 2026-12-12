@@ -72,8 +72,22 @@ def command(workspace, *args, payload=None, expected=0):
     return json.loads(result.stdout) if expected == 0 and result.stdout.strip() else result
 
 
+# Scaffold's grouped command paths for the flat lifecycle actions these tests use.
+GROUPED = {
+    "init": ("feature", "init"),
+    "summary": ("feature", "summary"),
+    "list": ("internal", "snapshot"),
+    "decompose": ("design", "decompose"),
+    "design-record": ("design", "record"),
+    "design-finish": ("design", "finish"),
+    "select": ("issue", "select"),
+    "start": ("issue", "start"),
+    "complete": ("issue", "complete"),
+}
+
+
 def tasks(workspace, action, task_id=None, payload=None, expected=0):
-    args = [action, "--feature", FEATURE_ID]
+    args = [*GROUPED.get(action, ("internal", action)), "--feature", FEATURE_ID]
     if task_id is not None:
         args += ["--task", task_id]
     if payload is not None:
@@ -110,9 +124,15 @@ def test_retired_commands_are_not_exposed_and_do_not_touch_legacy_state(workspac
     assert help_result.returncode == 0
     assert "stack" not in help_result.stdout
     assert "status" not in help_result.stdout
-    assert "summary" in help_result.stdout
-    assert "init" in help_result.stdout
-    assert "clean" in help_result.stdout
+    for group in ("feature", "design", "issue", "internal", "requirements"):
+        assert group in help_result.stdout
+    feature_help = subprocess.run(
+        [sys.executable, "-m", "scaffold_cli.cli", "feature", "--help"],
+        cwd=directory, text=True, capture_output=True, timeout=20, check=False,
+    )
+    assert feature_help.returncode == 0
+    for subcommand in ("summary", "init", "close"):
+        assert subcommand in feature_help.stdout
 
     for legacy in ("stack", "status", "tasks", "fetch-ticket"):
         rejected = command(directory, legacy, expected=2)

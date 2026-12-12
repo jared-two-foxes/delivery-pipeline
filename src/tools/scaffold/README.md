@@ -2,15 +2,16 @@
 
 `index.ts` registers one `scaffold_tasks` tool. `src/tools/scaffold/adapter.mjs` validates requests,
 resolves Pi's current Git repository root, and invokes the requested
-`scaffold OPERATION` command with explicit arguments and JSON stdin. Install
-Scaffold with the schema-3 ledger API on Pi's PATH.
+grouped `scaffold GROUP SUBCOMMAND` command (for example `scaffold issue start`; see
+`scaffoldCommand` in `src/lib/scaffold/contracts.mjs`) with explicit arguments and JSON stdin. Install
+Scaffold with the schema-3 ledger API and grouped CLI (`feature`, `design`, `issue`, `internal`) on Pi's PATH.
 The only supported persisted work model is the schema-3 recursive task graph, kept as one
 append-only ledger per feature instance (`.scaffold/features/<feature>.<instance>/ledger.jsonl`,
 with `artifacts/` beside it and one global `.scaffold/.tasks.lock`). A legacy `.scaffold/tasks.json`
 is ignored, never read or rewritten; no criteria-stack commands, fallback or migration are supported. For human inspection
-use `scaffold summary --feature ID`, `scaffold issue --feature ID
---task ID`, `scaffold design-select --feature ID` and
-`scaffold select --feature ID`. In Pi, the native `scaffold_tasks`
+use `scaffold feature summary --feature ID`, `scaffold issue show --feature ID
+--task ID`, `scaffold design select --feature ID` and
+`scaffold issue select --feature ID`. In Pi, the native `scaffold_tasks`
 tool exposes the same scoped operations.
 
 Feature preparation flows from Linear or user requirements through
@@ -25,8 +26,8 @@ The extension peer dependencies match Pi's native `typebox` convention.
 
 ### Administrative clean is not a Pi lifecycle operation
 
-`scaffold clean --feature ID` and `scaffold clean --all` are **human/operator
-CLI commands**, not part of `scaffold_tasks`. They require a dry-run/confirmation
+`scaffold feature close --feature ID` and `scaffold feature close --all` (also
+available as `scaffold clean`) are **human/operator CLI commands**, not part of `scaffold_tasks`. They require a dry-run/confirmation
 or an explicit operator-provided `--yes`; Pi must never invoke them as retry,
 recovery, or initialization fallbacks. No native `clean` tool or lifecycle
 operation is registered.

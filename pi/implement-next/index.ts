@@ -57,7 +57,7 @@ export default function (pi: ExtensionAPI) {
   });
 }
 
-/** `scaffold features` finds .scaffold relative to its working directory, so run it at the Git top level. */
+/** `scaffold feature list` finds .scaffold relative to its working directory, so run it at the Git top level. */
 async function repositoryRoot(cwd: string): Promise<string> {
   const git = await invoke("git", ["rev-parse", "--show-toplevel"], { cwd });
   if (git.code !== 0) throw new Error("Current directory must be inside the target Git repository");

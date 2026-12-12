@@ -452,7 +452,7 @@ test(
       {
         scaffoldOptions: {
           invokeScaffold: async (program, args, ctx) =>
-            args[0] === "validation-record"
+            args.slice(0, 2).join(" ") === "internal validation-record"
               ? { code: 1, stderr: "simulated handoff outage" }
               : invokeScaffold(program, args, ctx),
         },

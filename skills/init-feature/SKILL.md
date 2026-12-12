@@ -15,11 +15,11 @@ for the same named tools. Stop on missing prerequisites or a failed review prefl
 ## Clean/reinitialization boundary
 
 A human may explicitly reset a feature using the separate administrative
-`scaffold clean` CLI. The agent must **never** use that command automatically
+`scaffold feature close` CLI (formerly `scaffold clean`). The agent must **never** use that command automatically
 or offer it as a way to bypass blocked state or failed attempts. If the
 feature is missing after a clean, do not restore old approvals, task snapshots,
 execution receipts or checkpoint history from Git metadata. New Scaffold
-`scaffold init` generates a different `workflow.instance_id`, so previously
+`scaffold feature init` generates a different `workflow.instance_id`, so previously
 retained approvals cannot authorize the new feature even with the same
 Linear ID, design, branch and original baseline. Re-run normal intake,
 inspect any surviving Git/source/evidence, present the direction and obtain
