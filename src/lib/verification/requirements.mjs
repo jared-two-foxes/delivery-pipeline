@@ -72,8 +72,10 @@ export const reservedAssessmentIds = (context) => [
  * request re-derives exactly.
  */
 export const isFeatureItemId = (id) => typeof id === "string" && /^feature_(objective|constraint_\d+)-/.test(id);
+// An owned item that an approved amendment replaced is not asked again: the amendment's replacement obligation is.
 export const ownedFeatureItems = (context) =>
-  (context?.contractItems ?? []).filter((i) => isFeatureItemId(i.id) && i.role === "owned");
+  (context?.contractItems ?? []).filter((i) => isFeatureItemId(i.id) && i.role === "owned" &&
+    !(context.amendments ?? []).some((a) => a.ids?.includes(i.id)));
 /** Required feature items this review did not verify with evidence: [{id, assessed}]. */
 export function unverifiedFeatureItems(context, review) {
   const assessments = Array.isArray(review?.obligation_assessments) ? review.obligation_assessments : [];

@@ -39,9 +39,14 @@ async function workspace(t) {
     assert.equal(r.error, false, JSON.stringify(r.data));
     return r.data;
   };
-  await ok({ operation: "init", payload: { id: "SA-1", title: "Activity", objective, context: "Ticket SA-1",
+  const initialized = await ok({ operation: "init", payload: { id: "SA-1", title: "Activity", objective, context: "Ticket SA-1",
     design_ref: "sha256:context", baseline, branch: "feature/own", constraints,
     requirements: [{ id: "SA-1.AC1", text: "Activity is recorded" }] } });
+  // The childless root owns everything, so nothing is unmapped yet, but the response already lists every feature
+  // item id and text a first decompose needs.
+  assert.deepEqual(initialized.data.feature_ownership.unmapped, []);
+  assert.deepEqual(initialized.data.feature_ownership.items, [{ id: O, kind: "objective", text: objective },
+    ...constraints.map((text, i) => ({ id: constraintItemId(text, i), kind: "constraint", text }))]);
   const approved = await approveFeatureDirection({ featureId: "SA-1" }, { directory: dir }, { confirm: async () => true });
   assert.equal(approved.ok, true, JSON.stringify(approved));
   return { dir, call, ok };

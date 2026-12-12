@@ -130,7 +130,9 @@ export function ownershipGraph(feature, tasks) {
   const known = new Set(items.map((i) => i.id));
   for (const [id, own] of links) {
     if (!own) continue;
-    const parentLinks = parents[id] === null ? null : links.get(parents[id]);
+    // Only the root (and a parentless task) may have children claim freely; any other parent without a block claims
+    // nothing, exactly as scaffold_tasks enforces when the links are declared.
+    const parentLinks = parents[id] === null || parents[id] === root ? null : links.get(parents[id]) ?? [];
     for (const link of own) {
       if (!known.has(link.id)) problems.push(id + " links unknown feature item " + link.id);
       else if (parentLinks && !parentLinks.some((p) => p.id === link.id))

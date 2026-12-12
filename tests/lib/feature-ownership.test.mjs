@@ -110,6 +110,15 @@ test("coverage problems name each constraint and what is missing", () => {
   assert.ok(ownershipGraph(feature, widened).problems.includes("backend claims " + sql + ", which its parent P does not claim"));
   assert.ok(ownershipGraph(feature, { R: task("R", null), a: task("a", "R", { context: block([{ id: "nope", roles: ["verify"] }]) }) })
     .problems.includes("a links unknown feature item nope"));
+  // A non-root parent without links claims nothing, as scaffold_tasks enforces: its children cannot claim either.
+  const unlinked = sa698();
+  unlinked.P.context = "";
+  const problems = ownershipGraph(feature, unlinked).problems;
+  assert.ok(problems.includes("backend claims " + batched + ", which its parent P does not claim"), JSON.stringify(problems));
+  assert.ok(problems.includes("api claims " + sql + ", which its parent P does not claim"), JSON.stringify(problems));
+  // The root's children still claim freely.
+  assert.deepEqual(ownershipGraph(feature, { R: task("R", null), a: task("a", "R", { context: block([
+    { id: batched, roles: ["contribute", "verify"] }, { id: sql, roles: ["contribute", "verify"] }]) }) }).problems, []);
 });
 
 test("the objective needs no link and a childless root owns everything", () => {

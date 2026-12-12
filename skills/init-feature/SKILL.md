@@ -154,7 +154,8 @@ before `design-finish`.
 
 Map feature constraints too. Give the issue that delivers (or guards) each feature constraint a
 `feature_ownership` link (`contribute`) and give an issue ordered after it the `verify` role. Use the
-ids and text in the compact `feature_ownership.unmapped` list. Other issues see that constraint
+ids and text in the compact `feature_ownership.items` catalog (returned from `init` on) and close every
+gap in `feature_ownership.unmapped`. Other issues see that constraint
 as inherited: they must not break it but are not reviewed for delivering it. Link the objective
 only where an issue integrates it; the root always owns it.
 

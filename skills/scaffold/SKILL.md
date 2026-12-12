@@ -105,7 +105,8 @@ weakening a requirement. After each `add`/`decompose`/`design-record` the compac
 Feature constraints and the objective are owned the same way. A task in `add`/`decompose` may carry
 `feature_ownership: [{"id":"feature_constraint_0-…","roles":["contribute","verify"]}]` naming the
 feature items (`feature_objective-*`, `feature_constraint_N-*`) it owns. The ids and text are
-listed in the compact response's `feature_ownership.unmapped`. scaffold_tasks validates the links (known
+listed in the compact response's `feature_ownership.items` (every design mutation, from `init` on) and
+the gaps in `feature_ownership.unmapped`. scaffold_tasks validates the links (known
 ids, roles, children narrow their parent) and stores them at the end of the task's context; never
 write that block yourself. Every feature constraint needs an owning leaf contributor and a verifier
 ordered after it, so `design-finish` refuses with "Feature constraint coverage incomplete" naming each

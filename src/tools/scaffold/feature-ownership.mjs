@@ -12,7 +12,9 @@ const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const designMutations = new Set(["init", "add", "decompose", "design-record", "design-reopen", "design-revise"]);
 
 /**
- * Ownership coverage of a Scaffold feature (`list` data): `{complete, problems, unmapped: [{id, text, missing}]}`.
+ * Ownership coverage of a Scaffold feature (`list` data): `{complete, problems, unmapped: [{id, text, missing}],
+ * items: [{id, kind, text}]}`. `items` is the full catalog of the feature objective and constraint ids, so a caller
+ * has them for the first decompose, when a childless root still owns everything and nothing is unmapped.
  * A decomposed feature whose issues declare no links at all has every constraint unmapped; a childless root
  * owns everything, as it does for requirements.
  */
@@ -30,7 +32,8 @@ export function ownershipCoverage(feature) {
   const problems = unowned
     ? constraints.flatMap((i) => [i.id + " missing contributor", i.id + " missing verifier"]).sort()
     : graph.problems;
-  return { complete: problems.length === 0, problems, unmapped };
+  const items = graph.items.map(({ id, kind, text }) => ({ id, kind, text }));
+  return { complete: problems.length === 0, problems, unmapped, items };
 }
 
 const failure = (params, reason, message, extra = {}) => ({

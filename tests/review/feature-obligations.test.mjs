@@ -80,6 +80,12 @@ test("the task gate needs an evidenced verified assessment for each owned featur
   assert.deepEqual(unverifiedFeatureItems(c, { obligation_assessments: [verified(batched), verified(sql)] }), []);
 });
 
+test("an owned feature item an approved amendment replaced is neither asked nor required", () => {
+  const amended = { ...context("backend"), amendments: [{ ids: [sql] }] };
+  assert.deepEqual(reviewObligations({ deliveryContext: amended }).map((o) => o.id), [batched]);
+  assert.deepEqual(unverifiedFeatureItems(amended, { obligation_assessments: [verified(batched)] }), []);
+});
+
 test("a context retained before roles existed keeps its exact obligations and instruction", () => {
   const legacy = context("R");
   for (const item of legacy.contractItems) { delete item.role; delete item.owners; }

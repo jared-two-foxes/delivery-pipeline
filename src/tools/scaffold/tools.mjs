@@ -75,7 +75,7 @@ export function createScaffoldTools(Type) {
         "Use summary for phase/counts/coverage; issue for one scoped context (stable requirement ids, text and roles); select/design-select for eligible scoped work; " +
         "requirements (optional payload {ids, unmapped}) for per-requirement contributors, verifiers and missing coverage. list is an explicit full-state diagnostic. Null selection never implies completion. " +
         "Tasks carry requirements [{id, roles:[contribute|verify]}] or a requirements_rationale; design-finish refuses until every requirement has a leaf contributor and an ordered verifier. " +
-        "add/decompose tasks may declare feature_ownership [{id, roles}] for feature constraint/objective ids reported in coverage feature_ownership; design-finish also refuses while a feature constraint has no owning leaf contributor or ordered verifier.",
+        "add/decompose tasks may declare feature_ownership [{id, roles}] for feature constraint/objective ids listed in the compact response's feature_ownership.items; design-finish also refuses while a feature constraint has no owning leaf contributor or ordered verifier.",
       parameters,
       async execute(params, host) {
         const context = { directory: host.cwd, abort: host.signal };

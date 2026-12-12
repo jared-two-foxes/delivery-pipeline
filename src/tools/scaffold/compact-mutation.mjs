@@ -16,7 +16,8 @@ export function compactMutation(result, requirements, ownership) {
   };
   const featureOwnership = ownership?.error
     ? { complete: null, error: ownership.error, retry: ownership.retry }
-    : ownership && { complete: ownership.complete, problems: ownership.problems, unmapped: ownership.unmapped };
+    : ownership && { complete: ownership.complete, problems: ownership.problems, unmapped: ownership.unmapped,
+      items: ownership.items };
   return { ok: true, operation: result.operation, feature_id: result.feature_id,
     ...(result.task_id ? { task_id: result.task_id } : {}),
     data: { schema_version: 3, phase: f?.workflow.phase,
