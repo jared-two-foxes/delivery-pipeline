@@ -19,7 +19,7 @@ test("retro skill has valid frontmatter", () => {
 test("retro skill is read-only and proposes rather than edits", () => {
   assert.match(skill, /never edits, never reruns checks, and never calls a write operation/);
   assert.match(skill, /Stay within these reads/);
-  assert.match(skill, /Steering files cannot be written/);
+  assert.match(skill, /Propose changes to `AGENTS.md`, checks and source for the user to review/);
 });
 
 test("retro skill reads Scaffold state only through read-only tools, never the ledger files", () => {

@@ -75,11 +75,7 @@ through Pi's MCP client (needs a model), and approvals and long runs in a live s
 ## What this does NOT give you yet
 
 **The trust model.** Connecting this server only *offers* the delivery tools; on its own it does not stop an
-agent using the host's own edit tools instead of `execute_and_review`. Prevention comes from a guard
-(`../src/lib/guard/`) applied per host: Claude Code's plugin hook (`../docs/claude-code.md`) and Pi's
-`delivery-guard` extension (`../pi/delivery-guard/README.md`). Before the Pi extension existed, Pi's
-"never edit directly" rule was only text in `delivery-rules.md`, backed by the ledger's detection
-(`checkpointHistory()` flags any commit that is not an authenticated checkpoint).
+agent using host editing tools. The ledger checks for commits outside the verified checkpoint history.
 
 Also unverified: behaviour under a real Claude Code or VS Code session (the tests use the SDK's own
 client).

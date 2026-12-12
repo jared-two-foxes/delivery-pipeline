@@ -108,7 +108,7 @@ pip install "git+https://github.com/jared-two-foxes/scaffold.git"
 for d in ./*/; do
   if [ -f "$d/mcp/start.mjs" ]; then (cd "$d" && npm ci); fi
 done
-# Claude Code plugin: skills, MCP server and edit guard
+# Claude Code plugin: skills and MCP server
 if claude plugin marketplace add jared-two-foxes/delivery-pipeline \
    && claude plugin install delivery-pipeline@delivery-pipeline; then
   # Pull latest main into the marketplace clone and plugin cache (non-fatal)

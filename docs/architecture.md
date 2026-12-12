@@ -23,7 +23,7 @@ Almost everything below either *produces* the evidence for that invariant, *chec
 | Actor | What it is | Owns | Trust |
 |---|---|---|---|
 | **User** | A human | Adoption, amendment and acceptance approvals; merging/publishing; reviewing the finished design | Source of authority. Those approvals are given as an explicit yes in chat and recorded by the approval tools (no dialog). The feature direction itself needs no approval; `init-feature` records it. |
-| **Pi** | The LLM orchestrator, driven by `delivery-rules.md` and skills | Reasoning, designs, choosing the next task | **Not trusted.** `delivery-rules.md` tells it to change source only through the native tools; the `delivery-guard` extension enforces that while a delivery is active, and the ledger detects anything that slips past (section 6). |
+| **Pi** | The LLM orchestrator, driven by `delivery-rules.md` and skills | Reasoning, designs, choosing the next task | **Not trusted.** `delivery-rules.md` tells it to change source only through delivery tools. The ledger checks checkpoint history (section 6). |
 | **Scaffold** | External CLI that owns the per-feature ledger (`.scaffold/features/…`, gitignored) | Feature + issue graph, designs, task status, `original_baseline`, `workflow.instance_id`, delivery journal | Validates structure and association, **not** evidence authenticity. |
 | **Conductor** | External generic command runner | Runs a list of commands with conditions | Neutral runner. |
 | **Executor** | External CLI | Applies a set of file operations | Makes the edits. |
@@ -93,9 +93,6 @@ records for the completing attempt. Final validation requires every requirement 
 | `write_plan`, `write_ticket_file` | plan | Write planning documents | files |
 | `linear_*` (4) | linear | Ticket API | Linear |
 
-`delivery-guard` registers no tool: it is a `tool_call` handler that blocks direct edits and unsafe shell commands
-while a delivery is active (`src/lib/guard/`, `pi/delivery-guard/`).
-
 Also in the repo but unrelated to delivery: the `lsp` and `conductor` (`/conductor` command)
 extensions, and the `comfyui-generate` skill.
 
@@ -150,7 +147,7 @@ appending a forged entry, and it cannot detect removal of the newest whole entri
 ```
 skills/ + delivery-rules.md         guidance for Pi (text; no enforcement)
 pi/delivery-mcp/index.ts     registers the MCP server with Pi
-src/lib/host/pi.mjs          the Pi seam: MCP server discovery and the guard's tool_call handler
+src/lib/host/pi.mjs          the Pi seam: MCP server discovery
 src/tools/*/tools.mjs       host-neutral tool definitions: schema + execute(params, host)
 src/tools/*/*.mjs           workflows: coordinate, perform lifecycle writes
 src/lib/host/tool.mjs      neutral tool contract, toolResult, failure-envelope wrapper
@@ -168,10 +165,8 @@ Scaffold data and pass it in; libraries validate it.
 enforces this, so a second host (for example an MCP server) can load `tools.mjs` unchanged and write only
 its own adapter beside `src/lib/host/pi.mjs`. That second adapter now exists: `src/lib/host/mcp.mjs` plus the server in
 `mcp/` (see its README, including what it does not yet enforce). Pi uses that server as the only transport for its delivery tools (the `delivery-mcp` extension), approval tools included. Schemas are built with an injected TypeBox-style `Type`.
-**Enforcement versus detection.** Three layers keep the orchestrator honest, and they differ in kind:
-instructions (`delivery-rules.md`, skills: no enforcement), a guard that *prevents* (`src/lib/guard/`, applied in Pi by the
-`delivery-guard` extension's `tool_call` handler and in Claude Code by the plugin's `PreToolUse` hook), and the ledger
-that *detects* (every host, section 6).
+The skills guide source changes through delivery tools. Host edits and shell commands remain available.
+The ledger checks for unauthenticated commits on every host (section 6).
 Pi-only by design: `/conductor` and `/implement-next` (slash commands that drive the UI or replace the
 session), and `plan` and `linear` (not yet converted; they overlap host file and Linear tools).
 

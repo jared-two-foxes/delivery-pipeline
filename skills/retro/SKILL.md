@@ -41,9 +41,7 @@ architecture makes Scaffold the only state owner. Use only these reads:
 Cite every finding by issue id, attempt id, failure code or telemetry line. Do not restate
 remedies from the failure table: the `next` text in each failure is the single source for that.
 
-The guard blocks `Edit`, `Write`, most shell commands and direct `scaffold`, `executor`,
-`review-cli` and `conductor` calls while a delivery is active. Stay within these reads; do not
-run builds, tests or the CLIs to check a hypothesis.
+Stay within these reads. Do not run builds, tests or the CLIs to check a hypothesis.
 
 ## Classify each finding
 
@@ -59,7 +57,7 @@ Name the environment layer that should have prevented or shortened the problem:
 | **Steering gap** | The agent did not know a convention, or an `AGENTS.md` instruction is ignored, too long or stale | The nearest `AGENTS.md` in the cascade. The reviewer reads the same files, so one fix serves both. Keep them to navigation pointers and short rules. |
 | **Navigation** | Many reads or searches to find the right file, or a hidden dependency between files | A pointer in the nearest `AGENTS.md`, or a link to the doc that already holds it. |
 | **Information access** | A fact the agent needed was not available: a service's output, a log, a dev server | Expose it to the agent: retain the output or make it readable. |
-| **Tool friction** | Denied commands, repeated retries, or a costly call where a read-only tool would do | Use the right tool, or a narrower one. Report a guard that blocks a legitimate read-only check as a finding for the maintainers. |
+| **Tool friction** | Denied commands, repeated retries, or a costly call where a read-only tool would do | Use the right tool, or a narrower one. |
 
 ## Rank and present
 
@@ -80,9 +78,7 @@ table.
 
 ## After the retro
 
-- Changes to `AGENTS.md`, checks and source go to the user. Steering files cannot be written
-  while a guarded delivery is active, so apply them after the delivery ends, or let the user
-  choose.
+- Propose changes to `AGENTS.md`, checks and source for the user to review.
 - A design-contract gap is a change to an issue, so it goes through `/skill:design`, not a
   direct edit.
 - Keep the retro itself out of the repo unless the user asks for a file.
