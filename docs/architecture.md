@@ -161,10 +161,10 @@ Rule (from `src/lib/README.md`): **`src/lib` never imports from `src/tools` or `
 Scaffold data and pass it in; libraries validate it.
 
 **Host neutrality.** A tool is `{ name, label, description, parameters, execute(params, host) }` with
-`host = { cwd, signal, onUpdate }` (`src/lib/host/tool.mjs`). There is no dialog channel: approvals are given in chat. No `.mjs` module may import a host SDK or touch `ctx.ui`; a test
-enforces this, so a second host (for example an MCP server) can load `tools.mjs` unchanged and write only
-its own adapter beside `src/lib/host/pi.mjs`. That second adapter now exists: `src/lib/host/mcp.mjs` plus the server in
-`mcp/` (see its README, including what it does not yet enforce). Pi uses that server as the only transport for its delivery tools (the `delivery-mcp` extension), approval tools included. Schemas are built with an injected TypeBox-style `Type`.
+`host = { cwd, signal, onUpdate }` (`src/lib/host/tool.mjs`). There is no dialog channel: approvals are given in chat.
+The shared library and tools stay independent of host SDKs. `src/registry.mjs` assembles the
+tool definitions and validator. The CLI and MCP server use `src/lib/host/invocation.mjs` for
+discovery, argument validation and execution. Pi and Claude Code continue to use MCP.
 The skills guide source changes through delivery tools. Host edits and shell commands remain available.
 The ledger checks for unauthenticated commits on every host (section 6).
 Pi-only by design: `/conductor` and `/implement-next` (slash commands that drive the UI or replace the
