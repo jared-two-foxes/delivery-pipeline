@@ -5,8 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { designReference } from "../../src/lib/scaffold/contracts.mjs";
-import { conductorFixture, executorFixture, reviewFixture } from "../helpers/conductor-executables.mjs";
+import { createTrial, runTrial } from "../helpers/host-trial.mjs";
 
 const delivery = fileURLToPath(new URL("../../cli/delivery", import.meta.url));
 const posix = { skip: process.platform === "win32" };
@@ -67,39 +66,8 @@ test("review preflight checks active routes without printing credentials", t => 
 // requires explicit opt-in and successful credential preflight.
 const mode = process.env.DELIVERY_CLOUD_TEST ?? "fixture";
 test(`CLI-only delivery resumes a verified Scaffold checkpoint (${mode})`, posix, t => {
-  assert.ok(["fixture", "native", "live"].includes(mode));
-  const cwd = mkdtempSync(path.join(tmpdir(), "delivery-cloud-"));
-  const keep = mode !== "fixture" && process.env.DELIVERY_CLOUD_KEEP === "1";
-  if (!keep) t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  else t.diagnostic("Isolated test repository: " + cwd);
-  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-  git("init", "-q", "-b", "main");
-  git("config", "user.name", "Test");
-  git("config", "user.email", "test@example.invalid");
-  writeFileSync(path.join(cwd, ".gitignore"), ".scaffold/\n");
-  writeFileSync(path.join(cwd, "source.txt"), "before");
-  git("add", ".");
-  git("commit", "-qm", "baseline");
-  const baseline = git("rev-parse", "HEAD");
-  const branch = "feature/cloud";
-  git("switch", "-qc", branch);
-  const env = { ...process.env, CLAUDE_PROJECT_DIR: "" };
-  const bin = mode === "fixture" ? delivery : "delivery";
-  if (mode === "live") {
-    const preflight = spawnSync(bin, ["doctor", "--review"], { cwd, env, encoding: "utf8" });
-    assert.equal(preflight.status, 0, preflight.error?.message ?? preflight.stdout);
-  } else {
-    env.REVIEW_FIXTURE_STATUS = "APPROVED";
-    env.EXPECTED_REVIEW_REQUIREMENTS = "Source says after";
-    env.REVIEW_MODEL_ROUTES = "[]";
-  }
-  for (const [key, source] of Object.entries({
-    CONDUCTOR_BIN: conductorFixture, EXECUTOR_BIN: executorFixture, REVIEW_CLI_BIN: reviewFixture,
-  })) {
-    if (mode === "live" || (mode === "native" && key !== "REVIEW_CLI_BIN")) continue;
-    env[key] = path.join(cwd, ".git", key + ".mjs");
-    writeFileSync(env[key], "#!/usr/bin/env node\n" + source, { mode: 0o755 });
-  }
+  const trial = createTrial(t, mode);
+  const { bin, cwd, env } = trial;
   const call = (name, args) => {
     const result = spawnSync(bin, ["call", name, "--stdin"], {
       cwd, env, input: JSON.stringify(args), encoding: "utf8", timeout: mode === "live" ? 3600000 : 60000, maxBuffer: 8 * 1024 * 1024,
@@ -107,32 +75,5 @@ test(`CLI-only delivery resumes a verified Scaffold checkpoint (${mode})`, posix
     assert.equal(result.status, 0, result.error?.message ?? (result.stderr + result.stdout).slice(0, 1600));
     return JSON.parse(result.stdout).details;
   };
-  const scaffold = (operation, rest = {}) =>
-    call("scaffold_tasks", { operation, feature_id: "F", ...rest }).data;
-  const context = "Replace before with after in source.txt";
-  const designRef = designReference(context);
-  scaffold("init", { payload: { id: "F", title: "Cloud", objective: context, context,
-    requirements: [{ id: "R1", text: "Source says after" }], design_ref: designRef, baseline, branch } });
-  scaffold("design-record", { task_id: "F", payload: { summary: context, verification: "Check source.txt",
-    disposition: "leaf", approval: "Synthetic fixture approval" } });
-  scaffold("design-finish");
-  call("approve_feature_direction", { featureId: "F", designRef });
-  scaffold("start", { task_id: "F" });
-  const result = call("execute_and_review", {
-    task: { featureId: "F", taskId: "F", designRef }, baseRef: baseline, requirements: "",
-    checkpoint: { defaultBranch: "main", protectedBranches: [] },
-    input: JSON.stringify({ operations: [{ type: "edit_file", path: "source.txt",
-      edits: [{ oldText: "before", newText: "after" }] }] }),
-    checks: [{ name: "check source", command: [process.execPath, "-e",
-      'require("node:assert").equal(require("node:fs").readFileSync("source.txt","utf8"),"after")'] }],
-  });
-  assert.equal(result.stage, "COMMITTED", JSON.stringify(result).slice(0, 1000));
-  if (mode !== "live") assert.match(readFileSync(path.join(cwd, ".git/trace"), "utf8"), /review/);
-  const feature = scaffold("list").feature;
-  const task = feature.tasks.F;
-  if (keep) t.diagnostic(JSON.stringify({ mode, instance: feature.workflow.instance_id, commit: task.checkpoint.commit }));
-  assert.equal(task.status, "completed");
-  assert.equal(task.checkpoint.commit, git("rev-parse", "HEAD"));
-  assert.equal(git("rev-list", "--count", baseline + "..HEAD"), "1");
-  assert.equal(git("status", "--porcelain"), "");
+  return runTrial(trial, call);
 });

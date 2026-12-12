@@ -1,6 +1,6 @@
 # Shared skills and releases
 
-Edit `skills/<name>/SKILL.md` once. Pi and Claude Code load these files from the
+Edit `skills/<name>/SKILL.md` once. OpenCode, Pi and Claude Code load these files from the
 checkout. The Codex build copies them unchanged into a local marketplace with
 their documentation and references. No host needs a delivery edit hook.
 
@@ -8,6 +8,7 @@ their documentation and references. No host needs a delivery edit hook.
 |---|---|---|
 | Codex CLI | `$delivery-pipeline:retro` | Existing delivery MCP tools or the shell CLI |
 | Claude Code | `/delivery-pipeline:retro` | Server declared in `.claude-plugin/plugin.json` |
+| [OpenCode](opencode.md) | Ask to load the `retro` skill | Generated local STDIO configuration |
 | Pi | `/skill:retro` | Server registered by `pi/delivery-mcp` |
 
 Use one skill installation per host. Avoid adding a standalone skill directory

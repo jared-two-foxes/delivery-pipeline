@@ -11,6 +11,7 @@ It runs across hosts from one set of tool definitions:
 |---|---|---|
 | **Shell** | Node CLI | [CLI usage](#run-delivery-from-the-shell) |
 | **Pi** | Install as a Pi package | below |
+| **OpenCode** | Generated local STDIO config and shared skills | [Setup and compatibility](docs/opencode.md) |
 | **Claude Code** | Plugin: MCP server and skills | [`docs/claude-code.md`](docs/claude-code.md) |
 | **Codex CLI** | Skills-only plugin with a separate runtime | [Install and upgrade](docs/packaging.md) |
 | **Codex Cloud** | CLI or MCP with shared skills | [Setup](#set-up-codex-cloud) |
