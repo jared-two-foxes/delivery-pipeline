@@ -204,7 +204,7 @@ finish the graph design and implement/checkpoint eligible prerequisites. Use
 `resume_issue` to restore the saved work onto authenticated checkpoints; it returns
 an explicit handoff and inherited continuation context. Complete native bookkeeping,
 `start` the same issue, continue within the retained overall feature authority and use that handoff as
-`previousAttempt`. Three consumed attempts mean attempt four next. READY never
+`previousAttempt` on `continue_execution` (or `execute_and_review` for zero attempts). Three consumed attempts mean attempt four next. READY never
 means PASSED. Conflicts or exhausted budgets block with evidence retained.
 
 The execution `handoffRef` is an authenticated receipt, separate from a

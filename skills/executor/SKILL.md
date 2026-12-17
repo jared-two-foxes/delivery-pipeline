@@ -81,7 +81,7 @@ The `patch` operation has been removed, with no fallback. Never emit `patch` or 
 Prepare and retain complete JSON for the selected issue under the retained
 overall feature direction approval. Offer full operations on request; when requested,
 return the complete JSON. Do not display it by default or request a separate execution
-confirmation. Pass this exact JSON as input to execute_and_review. The adapter writes it to a
+confirmation. Pass this JSON as input to `execute_and_review` initially or `continue_execution` on retry. The adapter writes it to a
 retained file and constructs `executor apply <file>` as the first Conductor v2
 command; Executor is a separately installed CLI, not embedded in Conductor. Only a material
 departure from approved objectives, externally visible behaviour or constraints
@@ -89,7 +89,8 @@ requires returning to the user. Do not invoke executor apply or conductor run di
 
 Author only the selected issue's operations using actual current source and inherited
 contracts. Never generate a feature-wide operation set and split afterwards.
-Corrections use the actual partial tree, fixed baseline/requirements and previousAttempt.
+Send corrections against the actual partial tree to `continue_execution` with either
+`previousAttempt` or `issueHandoffRef`. Delivery inherits the baseline, obligations and checks.
 Include only the required corrections; already-applied edits need no identity
 operations. A verification-only retry uses `{"operations":[]}`. If a replacement
 lost existing code, inspect the baseline and current file and restore that content

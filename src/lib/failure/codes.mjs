@@ -49,6 +49,7 @@ export const FAILURE_CODES = {
   TASK_CONTEXT_INVALID: { owner: A, next: ["The task binding or design context could not be validated. Check task.featureId, taskId and designRef against scaffold_tasks issue, then retry."] },
   GUARDED_TOOL_FAILED: { owner: A, next: ["A guarded tool failed while running. Read cause and the retained logs, fix it, then continue with previousAttempt."] },
   // Continuation inputs
+  CONTINUATION_INPUT_INVALID: { owner: A, next: ["Call continue_execution with one receipt or handoff and fresh input. Use contextUpdates for changes."] },
   CONTINUATION_INPUT_CONFLICT: { owner: A, next: ["Omit both continuation fields on a first attempt. For recovery pass only issueHandoffRef or only previousAttempt."] },
   CONTINUATION_HANDOFF_INVALID: { owner: A, next: ["The handoff reference is invalid or unreadable. Use inspect_issue_handoff to find the right reference, or prepare_issue_handoff for a new one."] },
   CONTINUATION_HANDOFF_STALE: { owner: A, next: ["The graph, source or attempt chain changed since that handoff. Run prepare_issue_handoff again, or continue from the latest receipt with inspect_issue_attempt."] },
@@ -116,10 +117,12 @@ export const NOT_FAILURE_CODES = new Set([
   "CONDUCTOR_COMMAND_STDOUT_PATH", "CONDUCTOR_COMMAND_STDERR_PATH",
 ]);
 
-// What to do when a tool asks for a correction (NEEDS_DESIGN). Only execute_and_review continues an
+// What to do when a tool asks for a correction (NEEDS_DESIGN). Task tools continue an
 // attempt with previousAttempt; the other tools have no such input, so each gets its own guidance.
+const correction = { owner: A, next: ["Call continue_execution with previousAttempt and fresh corrections against the retained tree. Never replay applied operations or reset consumed attempts."] };
 export const NEEDS_DESIGN_GUIDANCE = {
-  execute_and_review: { owner: A, next: ["Fix what the failed check or review findings describe, then continue with previousAttempt; consumed attempts are never reset."] },
+  execute_and_review: correction,
+  continue_execution: correction,
   validate_feature: { owner: A, next: ["Resolve each finding through a corrective issue (design it, implement it, checkpoint it) without discarding history, then rerun validate_feature."] },
   run_feature_checks: { owner: A, next: ["A project check failed. First rerun it at the feature baseline: a failure that names no changed file and reproduces there is pre-existing, so scope the check away from it and report it instead of fixing unrelated code. Otherwise resolve it through a corrective issue (design it, implement it, checkpoint it) without discarding history, then rerun run_feature_checks."] },
   rewrite_feature_history: { owner: U, next: ["The rebased branch fails its checks or review, and nothing was recorded. The rebase is the user's to fix; report the findings, then rerun rewrite_feature_history once the branch is corrected."] },

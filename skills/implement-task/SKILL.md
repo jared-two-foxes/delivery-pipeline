@@ -48,7 +48,7 @@ final gate. Keep ordered checks fixed across corrections except for explicit
 command invocation repairs described below. On a first attempt, `requirements`
 contains additional scope (or an empty string); the adapter adds persisted
 criteria, constraints and the complete approved issue design. Do not transcribe
-that design. For corrections, supply fresh operations and either an applicable
+that design. For corrections, call `continue_execution` with fresh operations and either an applicable
 `issueHandoffRef` or the exact `previousAttempt` receipt. Native tools assemble
 inherited context. Use structured contextUpdates for discoveries
 and repairs. Branch and design-reference mismatches require correcting the
@@ -57,7 +57,7 @@ context, not reapproval. Named checks may include
 contract. Omit it for ordinary Cargo compile/test commands so the adapter can
 apply its defaults. See the `conductor` skill for the runner's evaluator protocol.
 
-Supply operations, checks and review settings to `execute_and_review`. The
+For the first attempt, supply operations, checks and review settings to `execute_and_review`. The
 adapter prepares the exact Executor and Review inputs and submits the ordered
 workflow to Conductor. Use the native delivery tool for this workflow. Review
 model and budget overrides become CLI flags; defaults are 180 seconds and 20 turns.
@@ -90,7 +90,7 @@ One call performs one attempt. If the attempt returns `NEEDS_DESIGN` or
 `BLOCKED`, inspect the retained evidence and read
 [Retry policy](references/retry-policy.md) before deciding whether to continue.
 For an allowed correction, prepare new operations against the current tree and
-call `execute_and_review` with the continuation reference.
+call `continue_execution` with the continuation reference.
 
 Inspect the returned receipt with `inspect_issue_attempt`; use its minimal `continuation`
 receipt reference and supply new operations against the current source. The prior
@@ -122,6 +122,7 @@ when diagnosing a correction. Pass the applicable saved context reference as
 or receipt prechecks, use the returned `prepare_issue_handoff` recovery action
 and inspect the latest attempt before retrying. After `resume_issue` and the
 required `start`, pass its execution receipt `handoffRef` as `previousAttempt`.
+For a zero-attempt handoff, use `execute_and_review` with that reference and the first check plan.
 
 On `stage: COMMITTED`, completion and the local checkpoint are already recorded.
 Automatic finalization follows the receipt ending the active verification/correction loop.
@@ -304,8 +305,8 @@ verification contracts require Design recovery retaining criteria, history and c
 Capture the current checkpoint HEAD once as the issue's baseRef and retain that
 baseline within its correction epoch. The adapter versions and assembles context. Preserve the check contract; explicit
 invocation repairs follow the `implement-task` skill. Start the explicit
-Scaffold issue before execution. Supply task identity and the previousAttempt for
-corrections. Use `previousAttempt`, fresh `input` and structured `contextUpdates`; inspect
+Scaffold issue before execution. For corrections use `continue_execution` with a receipt or handoff,
+fresh `input` and optional structured `contextUpdates`; inspect
 `inspect_issue_attempt` for the authoritative context; inspect full logs
 through `inspect_conductor_evidence` only when needed. Do not hide Scaffold state in
 the review diff: bookkeeping must be ignored and untracked.
@@ -379,7 +380,7 @@ Stop if concurrent activity is suspected; local hashes are not adversarial proof
 
 ### Versioned continuation
 
-A correction supplies `previousAttempt`, fresh exact `input` and optional structured
+Call `continue_execution` with either `previousAttempt` or `issueHandoffRef`, fresh exact `input` and optional structured
 `contextUpdates`. Native tools inherit task identity, baseline, approval, checks and
 all original obligations. Do not copy approval prose, hashes or requirements text.
 Use add_obligation for discoveries, annotate/correct_assumption/revise_design for

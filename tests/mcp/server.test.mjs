@@ -96,13 +96,21 @@ async function connect(tools) {
   return { client, close: () => Promise.all([client.close(), server.close()]) };
 }
 
-test("server lists all 22 delivery tools with real TypeBox schemas", { skip: !installed && "mcp dependencies not installed" }, async (t) => {
+test("server lists all 23 delivery tools with real TypeBox schemas", { skip: !installed && "mcp dependencies not installed" }, async (t) => {
   const { deliveryTools } = await import("../../mcp/server.mjs");
   const { client, close } = await connect(deliveryTools());
   t.after(close);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 22);
-  assert.equal(new Set(tools.map((x) => x.name)).size, 22);
+  assert.equal(tools.length, 23);
+  const schema = name => tools.find(tool => tool.name === name).inputSchema;
+  assert.equal(schema("execute_and_review").properties.requirements.type, "string");
+  const retry = schema("continue_execution");
+  assert.equal(retry.additionalProperties, false);
+  for (const key of ["requirements", "checks", "baseRef", "checkpoint", "task"])
+    assert.ok(!(key in retry.properties));
+  for (const key of ["input", "previousAttempt", "issueHandoffRef", "contextUpdates"])
+    assert.ok(key in retry.properties);
+  assert.equal(new Set(tools.map((x) => x.name)).size, 23);
   for (const x of tools) { assert.equal(x.inputSchema.type, "object", x.name); assert.ok(x.description.length > 40, x.name); }
   assert.ok(tools.some((x) => x.name === "approve_feature_direction"));
 });
@@ -111,6 +119,12 @@ test("server validates arguments against the schema before any tool runs", { ski
   const { deliveryTools } = await import("../../mcp/server.mjs");
   const { client, close } = await connect(deliveryTools());
   t.after(close);
+  for (const requirements of ["", "additional scope"]) {
+    const invalid = await client.callTool({ name: "continue_execution", arguments: {
+      previousAttempt: "sha256:" + "a".repeat(64), input: '{"operations":[]}', requirements,
+    } });
+    assert.match(invalid.content[0].text, /must NOT have additional properties/);
+  }
   const extra = await client.callTool({ name: "scaffold_tasks", arguments: { operation: "summary", feature_id: "F", extra: 1 } });
   assert.equal(extra.isError, true);
   assert.match(extra.content[0].text, /must NOT have additional properties/);
@@ -137,14 +151,14 @@ test("launcher without dependencies exits 1 with a one-line fix on stderr and no
   assert.doesNotMatch(run.stderr, /ERR_MODULE_NOT_FOUND|node:internal/, "no raw module-resolution stack trace");
 });
 
-test("launcher serves all 22 tools over real stdio", { skip: !installed && "mcp dependencies not installed" }, async (t) => {
+test("launcher serves all 23 tools over real stdio", { skip: !installed && "mcp dependencies not installed" }, async (t) => {
   const { Client } = await sdk("client/index.js");
   const { StdioClientTransport } = await sdk("client/stdio.js");
   const transport = new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL("../../mcp/start.mjs", import.meta.url))], cwd: process.cwd() });
   const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
   t.after(() => client.close());
   await client.connect(transport);
-  assert.equal((await client.listTools()).tools.length, 22);
+  assert.equal((await client.listTools()).tools.length, 23);
 });
 
 // ---- Progress heartbeat: keeps long calls alive for clients that reset their timeout on progress (Pi).
@@ -205,7 +219,7 @@ test("server relays heartbeats as MCP progress notifications when the client ask
 test("the approval tools are served and no tool carries an interactive flag", { skip: !installed && "mcp dependencies not installed" }, async () => {
   const { deliveryTools } = await import("../../mcp/server.mjs");
   const all = deliveryTools();
-  assert.equal(all.length, 22);
+  assert.equal(all.length, 23);
   assert.deepEqual(all.filter((t) => "interactive" in t).map((t) => t.name), []);
   for (const name of ["accept_feature", "adopt_foreign_commits", "approve_delivery_amendment", "approve_feature_direction", "abandon_inflight_attempt", "reconcile_external_changes"])
     assert.ok(all.some((t) => t.name === name), `${name} is served`);

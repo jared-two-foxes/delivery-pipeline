@@ -13,7 +13,7 @@ zero-attempt recovery handoff), the adapter adds the persisted acceptance criter
 constraints and exact approved design to caller-supplied additional `requirements`
 (which may be empty). Existing callers supplying the complete canonical text remain
 supported. The assembled scope goes to Review and the retained receipt. Corrections
-supply previousAttempt and fresh operations; the native adapter inherits the contract,
+use `continue_execution` with `previousAttempt` and fresh operations; the native adapter inherits the contract,
 checks and authority. Structured contextUpdates retain discoveries and revisions.
 Use `issueHandoffRef` instead of `previousAttempt` to continue directly from a
 saved, applicable `prepare_issue_handoff` result. The adapter reauthenticates the
@@ -61,7 +61,7 @@ the separate authenticated rebase-reconciliation path before prerequisite checkp
 A started issue with no retained attempt may return to Design through
 `suspend_issue` without `previousAttempt`. This path requires a clean source/index
 and confirms that no attempt receipt exists; it consumes zero attempts. Resume
-returns an authenticated zero-attempt handoff. Supply fresh approved requirements,
+returns an authenticated zero-attempt handoff. Call `execute_and_review` with that reference as `previousAttempt`,
 checks and executor input for its first real execution; that execution is attempt 1.
 Dirty unretained changes or any existing consumed attempt require normal receipt
 reconciliation rather than this path. No dummy Conductor invocation is needed.

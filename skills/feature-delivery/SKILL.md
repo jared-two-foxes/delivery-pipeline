@@ -35,7 +35,7 @@ The retained direction authorizes scoped work across sessions. A context handoff
 is navigation evidence; it cannot grant authority by itself.
 
 Never directly modify the repository for implementation. Only native
-`execute_and_review` applies exact Executor operations and runs checks/review.
+`execute_and_review` and `continue_execution` apply exact Executor operations and run checks/review.
 Native checkpoints, verification and recovery retain their own deterministic
 preconditions and use the same retained feature authorization. Do not substitute
 Bash source edits, executor/review-cli calls, stash/reset or history rewrites.
@@ -85,7 +85,8 @@ zero-attempt suspension is supported. Inspect DESIGN and suspensionRef.
 Design/decompose the new issues, `design-finish`, implement/checkpoint prerequisites,
 then `resume_issue`. Inspect READY, handoffRef, consumed count and returned resume
 fields. READY is not PASSED. Start the same issue, author fresh input, and continue
-using the handoff as previousAttempt. Three consumed attempts mean the next is four.
+using the handoff as previousAttempt. Use `continue_execution` after a consumed attempt
+or `execute_and_review` with the first check plan after zero attempts. Three consumed attempts mean the next is four.
 Never reset the issue, weaken criteria/findings or blindly replay old operations.
 Conflicts, stale state or exhausted budgets block with saved work retained.
 Without unfinished work use `design-reopen` directly. Completed nodes remain intact;
@@ -107,7 +108,7 @@ approved design and current context. The agent remains the sole orchestrator: th
 task skill owns implementation operations, targeted check selection, bounded
 Conductor attempts, in-scope corrections, evidence inspection and verified
 checkpoint completion for **one issue only**. Its native execution mechanism
-is still `execute_and_review`; the extension applies source operations,
+uses `execute_and_review` initially and `continue_execution` for corrections; the extension applies source operations,
 runs checks and independent review, records authentic completion and commits
 the exact reviewed tree. One invocation of the native tool is one attempt,
 not an entire task or a feature.
