@@ -94,6 +94,7 @@ export function createExecuteAndReviewTools(Type) {
       description:
         "Under the approved feature direction, construct and run ONE Conductor v2 command list: " +
         "external Executor, caller-selected verification, then external Review. After approval, automatically record task completion and run a verified Git commit command through Conductor. " +
+        "For a first attempt omit both issueHandoffRef and previousAttempt. For recovery supply exactly one and omit the other. " +
         "Returns PASSED, NEEDS_DESIGN or BLOCKED. One call never retries or generates fixes; Pi diagnoses recoverable failures and continues with an applicable issueHandoffRef or the latest previousAttempt against its retained after-tree. Use empty operations for verification-only retries.",
       parameters: Type.Object({
         checkpoint: Type.Optional(
@@ -330,7 +331,7 @@ export function createExecuteAndReviewTools(Type) {
               "Stronger review models, weakest first. When a continuation follows a review that stopped without a verdict " +
               "(LIMIT_EXCEEDED, BUDGET_EXHAUSTED, SESSION_STALLED, MODEL_FAILURE), the next model in this list replaces reviewModel and the " +
               "review starts over. Authentication, network, provider and cancellation stops never escalate. Not applied when the " +
-              "continuation sets reviewModel or reviewResume. Retained and inherited by continuations. Changing the model counts as a revised budget.",
+              "continuation sets reviewModel or reviewResume. Retained and inherited by continuations. Defaults to the comma-separated REVIEW_ESCALATION_MODELS setting when neither call nor receipt supplies a chain. Changing the model counts as a revised budget.",
           }),
         ),
         workflowTimeoutMs: Type.Optional(

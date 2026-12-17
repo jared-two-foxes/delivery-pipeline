@@ -34,12 +34,19 @@ function continuationBlocked(reason, message, task, consumedAttempts) {
 }
 
 export async function executeAndCheckpoint(args, context = {}, options = {}) {
+  // Some clients serialize unused optional string fields as blank strings.
+  for (const key of ["issueHandoffRef", "previousAttempt"]) {
+    if (typeof args?.[key] === "string" && !args[key].trim()) {
+      args = { ...args };
+      delete args[key];
+    }
+  }
   if (args?.issueHandoffRef !== undefined) {
     const { issueHandoffRef, ...executionArgs } = args;
     if (args.previousAttempt !== undefined)
       return continuationBlocked(
         "CONTINUATION_INPUT_CONFLICT",
-        "Supply issueHandoffRef or previousAttempt, using one continuation input",
+        "Both continuation references were supplied. For a first attempt omit both fields. For recovery use only the applicable issueHandoffRef or only the latest previousAttempt. No operations ran.",
         args.task,
       );
     if (!/^pi-issue-context:sha256:[a-f0-9]{64}$/.test(issueHandoffRef))

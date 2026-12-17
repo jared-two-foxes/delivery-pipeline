@@ -49,7 +49,7 @@ export const FAILURE_CODES = {
   TASK_CONTEXT_INVALID: { owner: A, next: ["The task binding or design context could not be validated. Check task.featureId, taskId and designRef against scaffold_tasks issue, then retry."] },
   GUARDED_TOOL_FAILED: { owner: A, next: ["A guarded tool failed while running. Read cause and the retained logs, fix it, then continue with previousAttempt."] },
   // Continuation inputs
-  CONTINUATION_INPUT_CONFLICT: { owner: A, next: ["Pass exactly one continuation input: issueHandoffRef or previousAttempt."] },
+  CONTINUATION_INPUT_CONFLICT: { owner: A, next: ["Omit both continuation fields on a first attempt. For recovery pass only issueHandoffRef or only previousAttempt."] },
   CONTINUATION_HANDOFF_INVALID: { owner: A, next: ["The handoff reference is invalid or unreadable. Use inspect_issue_handoff to find the right reference, or prepare_issue_handoff for a new one."] },
   CONTINUATION_HANDOFF_STALE: { owner: A, next: ["The graph, source or attempt chain changed since that handoff. Run prepare_issue_handoff again, or continue from the latest receipt with inspect_issue_attempt."] },
   CONTINUATION_CONTEXT_INVALID: { owner: A, next: ["The continuation could not be applied. Read message; inspect_issue_attempt returns the exact continuation to use."] },

@@ -1,6 +1,7 @@
 import { checkEnvironment } from "../../lib/verification/stage-reuse.mjs";
 import { prepareDelivery, deliveryEvent } from "./delivery-context.mjs";
 import { DEFAULT_TASK_REVIEW_MODEL } from "../../lib/review/client.mjs";
+import { escalationChain } from "../../lib/review/adapter.mjs";
 import { continuationReviewModel } from "../../lib/review/escalation.mjs";
 import { resolveRoutes, routeModel, changeSize } from "../../lib/review/routing.mjs";
 import { stallDecision, infrastructureDecision, reviewEnvironment } from "./retry-policy.mjs";
@@ -324,6 +325,9 @@ export async function hydrateContinuation(args, context) {
     throw new Error("Use contextUpdates.add_obligation to extend retained requirements");
 
   // A review that stopped without a verdict steps to the next model in the escalation chain.
+  const chain = args.reviewEscalationModels ?? previous.args.reviewEscalationModels
+    ?? configuredReviewEscalation();
+  if (chain !== undefined) args = { ...args, reviewEscalationModels: chain };
   const { model: reviewModel } = continuationReviewModel({
     args, previousArgs: previous.args, previousResult: previous.result,
   });
@@ -344,6 +348,11 @@ export async function hydrateContinuation(args, context) {
     checks,
   };
 }
+
+function configuredReviewEscalation() {
+  return process.env.REVIEW_ESCALATION_MODELS === undefined ? undefined : escalationChain();
+}
+
 export async function executeAndReview(args, context = {}, options = {}) {
   try {
     args = await hydrateContinuation(args, context);
@@ -374,6 +383,8 @@ export async function executeAndReview(args, context = {}, options = {}) {
   let repository, before, request, response, boundaryPath, workflow, delivery, instanceId;
   let attempt = 1;
   try {
+    const chain = args.reviewEscalationModels ?? configuredReviewEscalation();
+    if (chain !== undefined) args = { ...args, reviewEscalationModels: chain };
     validateBinding(args.task);
     if (options.issueWorkflowOnly)
       await requireFeatureAuthorization(args, context, options);

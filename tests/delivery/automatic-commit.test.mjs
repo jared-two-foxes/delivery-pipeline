@@ -1,3 +1,4 @@
+import { hydrateContinuation } from "../../src/tools/execute-and-review/adapter.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -2042,4 +2043,37 @@ test("SA-701 matrix: requirement assessment outcomes 1.1-1.5 through execute_and
       await blockedNaming(f, result, "REQUIREMENT_UNRESOLVED");
       assert.match(result.message, new RegExp("requirement:R1 \\[" + disposition + "\\]: \"The greeting still lacks punctuation\""));
     });
+});
+
+test("blank continuation fields are omitted and conflicting references still block", async () => {
+  const precheck = async (args) => {
+    const result = await executeAndCheckpoint(args, {}, { issueWorkflowOnly: true });
+    assert.equal(result.status, "BLOCKED");
+    return result.reason;
+  };
+  assert.equal(await precheck({ previousAttempt: "", issueHandoffRef: " " }), "AUTOMATIC_CHECKPOINT_CONTEXT");
+  assert.equal(await precheck({ previousAttempt: "", issueHandoffRef: "invalid" }), "CONTINUATION_HANDOFF_INVALID");
+  assert.equal(await precheck({ previousAttempt: "invalid", issueHandoffRef: "" }), await precheck({ previousAttempt: "invalid" }));
+  assert.equal(await precheck({ previousAttempt: "receipt", issueHandoffRef: "handoff" }), "CONTINUATION_INPUT_CONFLICT");
+});
+
+test("task review escalation prefers the caller, then the receipt, then the environment", integration, async (t) => {
+  const f = await fixture(t);
+  const saved = process.env.REVIEW_ESCALATION_MODELS;
+  t.after(() => {
+    if (saved === undefined) delete process.env.REVIEW_ESCALATION_MODELS;
+    else process.env.REVIEW_ESCALATION_MODELS = saved;
+  });
+  process.env.REVIEW_ESCALATION_MODELS = " mid/b, strong/c ";
+  process.env.REVIEW_FIXTURE_STATUS = "INDETERMINATE";
+  process.env.REVIEW_FIXTURE_REASON = "LIMIT_EXCEEDED";
+  const first = await executeAndCheckpoint({ ...f.args, previousAttempt: "", issueHandoffRef: " " }, f.context);
+  assert.equal(first.status, "BLOCKED", JSON.stringify(first));
+  const retry = { previousAttempt: first.evidence.reference, input: '{"operations":[]}' };
+  process.env.REVIEW_ESCALATION_MODELS = "other/d";
+  const inherited = await hydrateContinuation(retry, f.context);
+  assert.deepEqual(inherited.reviewEscalationModels, ["mid/b", "strong/c"]);
+  assert.equal(inherited.reviewModel, "mid/b");
+  const override = await hydrateContinuation({ ...retry, reviewEscalationModels: ["explicit/e"] }, f.context);
+  assert.equal(override.reviewModel, "explicit/e");
 });
