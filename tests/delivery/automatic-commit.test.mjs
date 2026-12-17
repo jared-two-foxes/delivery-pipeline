@@ -1,3 +1,6 @@
+import { createValidator, deliveryTools } from "../../src/registry.mjs";
+import { createInvoker } from "../../src/lib/host/invocation.mjs";
+
 import { hydrateContinuation } from "../../src/tools/execute-and-review/adapter.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -1232,10 +1235,11 @@ test(
     );
     process.env.REVIEW_FIXTURE_STATUS = "APPROVED";
     delete process.env.REVIEW_FIXTURE_REASON;
-    const passed = await executeAndCheckpoint(
-      { previousAttempt: first.evidence.reference, input: '{"operations":[]}' },
-      f.context,
-    );
+    const handoff = await prepareIssueHandoff({ featureId: "F", taskId: "F" }, f.context);
+    assert.equal(handoff.applicable, true, JSON.stringify(handoff));
+    const invoke = createInvoker(deliveryTools(), { cwd: f.directory, validate: createValidator() });
+    const retry = await invoke("continue_execution", { issueHandoffRef: handoff.reference, input: '{"operations":[]}' });
+    const passed = JSON.parse(retry.content[0].text);
     assert.equal(passed.status, "PASSED", JSON.stringify(passed));
     assert.equal(passed.stage, "COMMITTED");
     assert.equal(passed.evidence.attempt, 2);
@@ -2076,4 +2080,49 @@ test("task review escalation prefers the caller, then the receipt, then the envi
   assert.equal(inherited.reviewModel, "mid/b");
   const override = await hydrateContinuation({ ...retry, reviewEscalationModels: ["explicit/e"] }, f.context);
   assert.equal(override.reviewModel, "explicit/e");
+});
+
+test("headless continuation corrects an exact-text mismatch without replay", integration, async (t) => {
+  const f = await fixture(t);
+  const invoke = createInvoker(deliveryTools(), { cwd: f.directory, validate: createValidator() });
+  const edit = (oldText, newText) => ({ type: "edit_file", path: "source.txt", edits: [{ oldText, newText }] });
+  const requirements = "Keep the prefix.";
+  process.env.EXPECTED_REVIEW_REQUIREMENTS = issueRequirements((await f.call("list")).feature.tasks.F, requirements);
+  const first = await invoke("execute_and_review", {
+    ...f.args, requirements,
+    input: JSON.stringify({ operations: [edit("before", "prefix: pending"), edit("missing", "after")] }),
+  });
+  const failure = JSON.parse(first.content[0].text);
+  assert.equal(failure.status, "NEEDS_DESIGN", first.content[0].text);
+  assert.match(failure.failure.next.join(" "), /continue_execution/);
+  const previousAttempt = failure.evidence?.reference;
+  assert.ok(previousAttempt, first.content[0].text);
+  const source = path.join(f.directory, "source.txt");
+  assert.equal(await readFile(source, "utf8"), "prefix: pending");
+  assert.equal(f.git("rev-parse", "HEAD"), f.base);
+  const retry = { previousAttempt, input: JSON.stringify({ operations: [edit("pending", "after")] }) };
+  const restart = await invoke("execute_and_review", { ...f.args, input: retry.input });
+  assert.equal(restart.details?.status, "BLOCKED", restart.content[0].text);
+  for (const ref of [{ previousAttempt }, { issueHandoffRef: previousAttempt }]) {
+    const invalid = await invoke("execute_and_review", { ...f.args, ...ref });
+    assert.match(invalid.content[0].text, /must NOT have additional properties/);
+  }
+  await writeFile(source, "drift");
+  const stale = await invoke("continue_execution", retry);
+  assert.equal(stale.details?.reason, "CONTINUATION_RECEIPT_INAPPLICABLE", stale.content[0].text);
+  await writeFile(source, "prefix: pending");
+  const resumed = await invoke("continue_execution", retry);
+  assert.equal(resumed.details?.stage, "COMMITTED", resumed.content[0].text);
+  assert.equal(f.git("show", "HEAD:source.txt"), "prefix: after");
+  assert.equal(f.git("rev-parse", "HEAD^"), f.base);
+  assert.equal(await readFile(path.join(f.directory, ".git/trace"), "utf8"), "mismatch\nexecutor\ncheck\nreview\n");
+  assert.equal(resumed.details.evidence.attempt, 2);
+  const original = await readEvidence(f.directory, previousAttempt);
+  const record = await authenticateTaskEvidence(f.directory, resumed.details.evidence.reference, f.args.task);
+  assert.equal(record.args.previousAttempt, previousAttempt);
+  assert.equal(record.args.input, retry.input);
+  assert.equal(record.result.conductor.review.status, "APPROVED");
+  assert.equal(record.result.conductor.checks[0].status, "PASSED");
+  assert.deepEqual(record.args.checks, original.args.checks);
+  assert.deepEqual(record.args.deliveryContext.obligations, original.args.deliveryContext.obligations);
 });

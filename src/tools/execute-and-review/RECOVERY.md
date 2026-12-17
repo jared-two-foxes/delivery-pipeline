@@ -7,8 +7,9 @@ application. Review remains independent.
 
 ## Continuation
 
-Initial execution provides issue identity, baseline, additional requirements,
-operations, named checks and checkpoint branch protections. A correction needs only:
+Use `execute_and_review` once with issue identity, baseline, additional scope,
+operations, named checks and checkpoint branch protections. Supply corrections
+only through `continue_execution`. For example, to add an obligation and rerun verification:
 
 ```json
 {

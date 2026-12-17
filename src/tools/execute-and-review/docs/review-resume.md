@@ -6,7 +6,7 @@ re-running the whole review. Every new attempt now asks `review-cli` to checkpoi
 up where it stopped instead:
 
 ```
-execute_and_review { previousAttempt: <receipt>, input: '{"operations":[]}',
+continue_execution { previousAttempt: <receipt>, input: '{"operations":[]}',
                      reviewResume: true, reviewMaxToolCalls: <higher> }
 ```
 

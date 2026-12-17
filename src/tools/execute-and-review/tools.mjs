@@ -88,46 +88,109 @@ export function createExecuteAndReviewTools(Type) {
         return toolResult(result, { indent: 0 });
       },
     })),
-    withFailureReporting(defineTool({
-      name: "execute_and_review",
-      label: "Execute and Review (Conductor)",
-      description:
-        "Under the approved feature direction, construct and run ONE Conductor v2 command list: " +
-        "external Executor, caller-selected verification, then external Review. After approval, automatically record task completion and run a verified Git commit command through Conductor. " +
-        "For a first attempt omit both issueHandoffRef and previousAttempt. For recovery supply exactly one and omit the other. " +
-        "Returns PASSED, NEEDS_DESIGN or BLOCKED. One call never retries or generates fixes; Pi diagnoses recoverable failures and continues with an applicable issueHandoffRef or the latest previousAttempt against its retained after-tree. Use empty operations for verification-only retries.",
-      parameters: Type.Object({
-        checkpoint: Type.Optional(
+    ...attemptTools(Type, {
+      initial: {
+        checkpoint: Type.Object(
+          {
+            defaultBranch: Type.String({
+              description:
+                "Known repository default branch; protected from automatic commits",
+            }),
+            protectedBranches: Type.Array(Type.String(), {
+              description: "All additional known protected branches, or []",
+            }),
+          },
+          {
+            additionalProperties: false,
+            description:
+              "Automatic post-review local commit context; branch and original baseline come from the approved feature; retained for subsequent attempts",
+          },
+        ),
+        task: Type.Object(
+          {
+            featureId: Type.String(),
+            taskId: Type.String(),
+            designRef: Type.String(),
+          },
+          {
+            description:
+              "Scaffold task identity and approved immutable design reference",
+          },
+        ),
+        requirements: Type.Optional(
+          Type.String({
+            description:
+              "Additional initial scope; inherited original obligations are assembled from persisted records. Use continue_execution for corrections.",
+          }),
+        ),
+        baseRef: Type.String({
+          description:
+            "Original task-start full 40-character Git SHA; use the current HEAD after zero-attempt recovery",
+        }),
+        checkEnvironmentInputs: Type.Optional(
           Type.Object(
             {
-              defaultBranch: Type.String({
-                description:
-                  "Known repository default branch; protected from automatic commits",
-              }),
-              protectedBranches: Type.Array(Type.String(), {
-                description: "All additional known protected branches, or []",
-              }),
+              files: Type.Array(Type.String()),
+              variables: Type.Array(Type.String()),
+              executables: Type.Array(Type.String()),
             },
             {
               additionalProperties: false,
               description:
-                "Automatic post-review local commit context; branch and original baseline come from the approved feature; inherited on continuation",
+                "Complete relevant environment inputs for pure deterministic checks. Enables reuse only when source/index/HEAD, all definitions and measured inputs match. Omit when ambient state cannot be measured. Never include credentials.",
             },
           ),
         ),
-        task: Type.Optional(
+        checks: Type.Array(
           Type.Object(
             {
-              featureId: Type.String(),
-              taskId: Type.String(),
-              designRef: Type.String(),
+              name: Type.String({ minLength: 1, maxLength: 256 }),
+              command: Type.Array(Type.String(), { minItems: 1, maxItems: 64 }),
+              successCondition: Type.Optional(
+                Type.Array(Type.String(), {
+                  minItems: 1,
+                  maxItems: 64,
+                  description:
+                    "Optional evaluator executable and arguments; Conductor supplies the original exit code and complete output paths via environment variables. Exit 0 permits the next command.",
+                }),
+              ),
             },
+            { additionalProperties: false },
+          ),
+          {
+            minItems: 1,
+            maxItems: 64,
+            description:
+              "Ordered named verification commands for this task, using executable/argv arrays. Prefer targeted tests for leaves and scoped integration checks for intermediate parents. A bare full-suite command is rejected on the first attempt unless justified in broadCheckJustifications; reserve the full suite for final root verification via validate_feature. Inspect output for actual coverage. The only supported verification format.  Required for initial execution. Revise commands through structured repairs; preserve required coverage and validators.",
+          },
+        ),
+        broadCheckJustifications: Type.Optional(
+          Type.Array(
+            Type.Object(
+              {
+                check: Type.String({
+                  minLength: 1,
+                  maxLength: 256,
+                  description: "Exact name of a check in this plan",
+                }),
+                reason: Type.String({
+                  minLength: 20,
+                  maxLength: 2000,
+                  description:
+                    "Why this check must run the whole test suite, for example that the runner cannot select the necessary tests",
+                }),
+              },
+              { additionalProperties: false },
+            ),
             {
+              maxItems: 64,
               description:
-                "Scaffold task identity and approved immutable design reference",
+                "First attempt only. A check that would run an entire test suite (for example a bare cargo test, npm test, pytest, go test ./... or dotnet test) is rejected unless it is named here with the reason the whole suite is unavoidable. Narrow the check instead where the runner can select tests. Continuations inherit the retained plan and do not need this.",
             },
           ),
         ),
+      },
+      continuation: {
         previousAttempt: Type.Optional(
           Type.String({
             description:
@@ -146,6 +209,18 @@ export function createExecuteAndReviewTools(Type) {
               "Explicit bounded no-source health probe after environment-only credential repair. A failed probe is throttled for five minutes; no assertion of repair grants approval.",
           }),
         ),
+        reviewResume: Type.Optional(
+          Type.Boolean({
+            description:
+              "Continue the previous attempt's independent review from where it stopped instead of reviewing from scratch. " +
+              "Use after a review stopped on a limit (LIMIT_EXCEEDED, BUDGET_EXHAUSTED, CANCELLED) when it was making progress: " +
+              "call continue_execution with previousAttempt, empty operations and a higher reviewMaxToolCalls / reviewMaxTurns. " +
+              "Review limits are cumulative across the resumed attempts, so a raised limit grants exactly the extra headroom. " +
+              "Refused unless the previous attempt retained a resumable review checkpoint and no source operations are applied.",
+          }),
+        ),
+      },
+      shared: {
         reviewContextMaxBytes: Type.Optional(
           Type.Integer({
             minimum: 1024,
@@ -158,18 +233,6 @@ export function createExecuteAndReviewTools(Type) {
           description:
             "Exact executor JSON with an operations array; authored by the agent",
         }),
-        requirements: Type.Optional(
-          Type.String({
-            description:
-              "Additional initial scope; inherited original obligations are assembled from persisted records. Omit on continuation and use structured contextUpdates.",
-          }),
-        ),
-        baseRef: Type.Optional(
-          Type.String({
-            description:
-              "Original task-start full 40-character Git SHA; resolved from the retained receipt on continuation",
-          }),
-        ),
         contextUpdates: Type.Optional(
           Type.Array(
             Type.Union([
@@ -255,70 +318,6 @@ export function createExecuteAndReviewTools(Type) {
             },
           ),
         ),
-        checkEnvironmentInputs: Type.Optional(
-          Type.Object(
-            {
-              files: Type.Array(Type.String()),
-              variables: Type.Array(Type.String()),
-              executables: Type.Array(Type.String()),
-            },
-            {
-              additionalProperties: false,
-              description:
-                "Complete relevant environment inputs for pure deterministic checks. Enables reuse only when source/index/HEAD, all definitions and measured inputs match. Omit when ambient state cannot be measured. Never include credentials.",
-            },
-          ),
-        ),
-        checks: Type.Optional(
-          Type.Array(
-            Type.Object(
-              {
-                name: Type.String({ minLength: 1, maxLength: 256 }),
-                command: Type.Array(Type.String(), { minItems: 1, maxItems: 64 }),
-                successCondition: Type.Optional(
-                  Type.Array(Type.String(), {
-                    minItems: 1,
-                    maxItems: 64,
-                    description:
-                      "Optional evaluator executable and arguments; Conductor supplies the original exit code and complete output paths via environment variables. Exit 0 permits the next command.",
-                  }),
-                ),
-              },
-              { additionalProperties: false },
-            ),
-            {
-              minItems: 1,
-              maxItems: 64,
-              description:
-                "Ordered named verification commands for this task, using executable/argv arrays. Prefer targeted tests for leaves and scoped integration checks for intermediate parents. A bare full-suite command is rejected on the first attempt unless justified in broadCheckJustifications; reserve the full suite for final root verification via validate_feature. Inspect output for actual coverage. The only supported verification format.  Required on the first attempt; continuations may omit it to inherit the retained verification plan. Revise commands through structured repairs; preserve required coverage and validators.",
-            },
-          ),
-        ),
-        broadCheckJustifications: Type.Optional(
-          Type.Array(
-            Type.Object(
-              {
-                check: Type.String({
-                  minLength: 1,
-                  maxLength: 256,
-                  description: "Exact name of a check in this plan",
-                }),
-                reason: Type.String({
-                  minLength: 20,
-                  maxLength: 2000,
-                  description:
-                    "Why this check must run the whole test suite, for example that the runner cannot select the necessary tests",
-                }),
-              },
-              { additionalProperties: false },
-            ),
-            {
-              maxItems: 64,
-              description:
-                "First attempt only. A check that would run an entire test suite (for example a bare cargo test, npm test, pytest, go test ./... or dotnet test) is rejected unless it is named here with the reason the whole suite is unavoidable. Narrow the check instead where the runner can select tests. Continuations inherit the retained plan and do not need this.",
-            },
-          ),
-        ),
         reviewModel: Type.Optional(
           Type.String({
             description: "Independent review model; default opencode/gpt-6-luna",
@@ -385,17 +384,8 @@ export function createExecuteAndReviewTools(Type) {
               "(forwards to review-cli --max-completion-attempts). Omit to use the review engine default.",
           }),
         ),
-        reviewResume: Type.Optional(
-          Type.Boolean({
-            description:
-              "Continue the previous attempt's independent review from where it stopped instead of reviewing from scratch. " +
-              "Use after a review stopped on a limit (LIMIT_EXCEEDED, BUDGET_EXHAUSTED, CANCELLED) when it was making progress: " +
-              "supply previousAttempt, empty operations and a higher reviewMaxToolCalls / reviewMaxTurns. " +
-              "Review limits are cumulative across the resumed attempts, so a raised limit grants exactly the extra headroom. " +
-              "Refused unless the previous attempt retained a resumable review checkpoint and no source operations are applied.",
-          }),
-        ),
-      }),
+      },
+
       async execute(params, host) {
         const scaffoldBefore = scaffoldCliUsage();
         const startedAt = Date.now();
@@ -424,12 +414,12 @@ export function createExecuteAndReviewTools(Type) {
           { isError: result.status === "BLOCKED", text: executionSummary(result) },
         );
       },
-    })),
+    }),
     withFailureReporting(defineTool({
       name: "abandon_inflight_attempt",
       label: "Close an interrupted invocation",
       description:
-        "Escape hatch for INVOCATION_RECOVERY_REQUIRED when the original process died (killed session, lost connection) and no terminal receipt exists. Writes an authenticated INTERRUPTED terminal receipt for the in-flight attempt: the attempt stays consumed, the applied source and history are retained, nothing is verified and no operations are replayed. Returns the receipt to use as previousAttempt with empty operations. Refused while the invocation may still be running unless force is set. There is no dialog: set force or restore only after the user has said in chat that the process tree is gone (force) or that the working tree may be reset (restore).",
+        "Escape hatch for INVOCATION_RECOVERY_REQUIRED when the original process died (killed session, lost connection) and no terminal receipt exists. Writes an authenticated INTERRUPTED terminal receipt for the in-flight attempt: the attempt stays consumed, the applied source and history are retained, nothing is verified and no operations are replayed. Returns the receipt to use in continue_execution as previousAttempt with empty operations. Refused while the invocation may still be running unless force is set. There is no dialog: set force or restore only after the user has said in chat that the process tree is gone (force) or that the working tree may be reset (restore).",
       parameters: Type.Object(
         {
           task: Type.Object(
@@ -451,7 +441,7 @@ export function createExecuteAndReviewTools(Type) {
       name: "reconcile_external_changes",
       label: "Record outside changes to the working tree",
       description:
-        "Use when CONTINUATION_RECEIPT_INAPPLICABLE or a stale handoff says the working tree no longer matches the latest receipt because someone other than the executor changed files (a manual removal the review asked for, a formatter, a teammate's edit). There is no dialog: first show the user the changed paths in chat and call this only after they confirm; then it writes an authenticated BLOCKED receipt that starts at the previous receipt's tree and ends at the current one. It consumes one attempt, verifies nothing, replays nothing and never touches source; the next attempt re-runs every check and the independent review. Returns the receipt to use as previousAttempt. Not for new commits (inspect_feature_drift) or an in-flight invocation (abandon_inflight_attempt).",
+        "Use when CONTINUATION_RECEIPT_INAPPLICABLE or a stale handoff says the working tree no longer matches the latest receipt because someone other than the executor changed files (a manual removal the review asked for, a formatter, a teammate's edit). There is no dialog: first show the user the changed paths in chat and call this only after they confirm; then it writes an authenticated BLOCKED receipt that starts at the previous receipt's tree and ends at the current one. It consumes one attempt, verifies nothing, replays nothing and never touches source; the next attempt re-runs every check and the independent review. Returns the receipt to use in continue_execution as previousAttempt. Not for new commits (inspect_feature_drift) or an in-flight invocation (abandon_inflight_attempt).",
       parameters: Type.Object(
         {
           task: Type.Object(
@@ -479,6 +469,53 @@ export function createExecuteAndReviewTools(Type) {
       async execute(params, host) {
         return toolResult(await inspectEvidence(params.reference, { directory: host.cwd }));
       },
+    })),
+  ];
+}
+
+function attemptTools(Type, { initial, continuation, shared, execute }) {
+  const startFields = { ...initial, ...shared };
+  const retryFields = { ...continuation, ...shared };
+
+  // Direct host calls can bypass JSON Schema validation.
+  function dispatch(fields, retry) {
+    return async (params, host) => {
+      const unsupported = Object.keys(params).find((key) => !Object.hasOwn(fields, key));
+      const hasReference = [params.previousAttempt, params.issueHandoffRef].some(
+        (ref) => typeof ref === "string" && ref.trim(),
+      );
+      if (unsupported !== undefined || retry !== hasReference) {
+        return toolResult({
+          status: "BLOCKED", stage: "PRECHECK", reason: "CONTINUATION_INPUT_INVALID",
+          message: retry
+            ? "Supply previousAttempt or issueHandoffRef and fresh input. Use contextUpdates for changes."
+            : "execute_and_review starts the first attempt only. Use continue_execution to retry.",
+        });
+      }
+      return execute(params, host);
+    };
+  }
+
+  return [
+    withFailureReporting(defineTool({
+      name: "execute_and_review",
+      label: "Execute and Review (Conductor)",
+      description:
+        "Start one approved task with exact Executor operations, additional scope and ordered checks. Delivery binds zero-attempt recovery automatically. " +
+        "After checks and independent review pass, record completion and commit a verified checkpoint. " +
+        "First attempt only. Use continue_execution for every retry.",
+      parameters: Type.Object(startFields, { additionalProperties: false }),
+      execute: dispatch(startFields, false),
+    })),
+    withFailureReporting(defineTool({
+      name: "continue_execution",
+      label: "Continue Execution and Review (Conductor)",
+      description:
+        "Resume one attempt from exactly one applicable issueHandoffRef or latest previousAttempt. " +
+        "Delivery authenticates the receipt and tree and inherits obligations and checks. Supply only fresh corrections against the retained tree, " +
+        'or input {"operations":[]} for verification only. Use contextUpdates for changes. Commit only after checks and independent review pass.',
+      parameters: Type.Object(retryFields, { additionalProperties: false }),
+      execute: dispatch(retryFields, true),
     })),
   ];
 }

@@ -139,7 +139,7 @@ join. For a `:working` review the checkpoint must be outside the repository or g
 
 A v2 request replaces `requirements` with the review `context` and a list of
 `obligations`: questions the review must answer, each with a stable id. Pi sends
-every **task** review (`execute_and_review`) as v2. The standalone
+every **task** review (`execute_and_review` or `continue_execution`) as v2. The standalone
 `review_changes` tool and feature validation still send v1.
 
 ```json
@@ -376,7 +376,7 @@ in depth) and reports a specific BLOCKED reason:
 
 | Reason | When | Recovery |
 |--------|------|----------|
-| `REQUIREMENTS_UNASSESSED` | An `APPROVED` review left required ids without an assessment; an `INDETERMINATE` review that stopped on its budget (LIMIT_EXCEEDED, BUDGET_EXHAUSTED, CANCELLED) did not verify them, whether or not `unanswered_obligations` lists them; or any other stopped review lists them there | Verification-only retry: `{"operations":[]}` with `previousAttempt` = that attempt. After a budget stop, also raise the exhausted budget (`reviewMaxTurns`/`reviewMaxToolCalls` for LIMIT_EXCEEDED, `reviewWallClockBudgetSecs`/`reviewMaxCostUsd` for BUDGET_EXHAUSTED) |
+| `REQUIREMENTS_UNASSESSED` | An `APPROVED` review left required ids without an assessment; an `INDETERMINATE` review that stopped on its budget (LIMIT_EXCEEDED, BUDGET_EXHAUSTED, CANCELLED) did not verify them, whether or not `unanswered_obligations` lists them; or any other stopped review lists them there | Verification-only retry via `continue_execution` with `{"operations":[]}` with `previousAttempt` = that attempt. After a budget stop, also raise the exhausted budget (`reviewMaxTurns`/`reviewMaxToolCalls` for LIMIT_EXCEEDED, `reviewWallClockBudgetSecs`/`reviewMaxCostUsd` for BUDGET_EXHAUSTED) |
 | `REQUIREMENT_UNRESOLVED` | A required id was assessed `unresolved` or `not_applicable`, including by a review that then stopped on its budget (the message also names the ids it did not reach) | Fix what the quoted reason describes, or correct the requirement mapping through the issue design |
 
 Both name every affected `requirement:<id>` in the message and in the

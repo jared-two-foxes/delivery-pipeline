@@ -50,8 +50,8 @@ export function failureEnvelope(tool, result, { cause } = {}) {
   const evidence = [result.evidence?.reference, result.evidenceRef, result.diagnosticEvidenceRef].find((r) => REFERENCE.test(r ?? ""));
   const next = [...known.next];
   // A BLOCKED attempt has consumed an attempt and left a receipt: name it, so a retry never starts from nothing.
-  const continuable = tool === "execute_and_review" && evidence && result.status === "BLOCKED";
-  if (continuable) next.unshift("Continue with previousAttempt = " + evidence + " and {\"operations\":[]}; do not re-apply operations.");
+  const continuable = ["execute_and_review", "continue_execution"].includes(tool) && evidence && result.status === "BLOCKED";
+  if (continuable) next.unshift("Call continue_execution with previousAttempt = " + evidence + " and {\"operations\":[]}; do not re-apply operations.");
   if (typeof result.recovery === "string" && !next.includes(result.recovery)) next.push(result.recovery);
   const review = conductor?.review;
   const failedCheck = conductor?.checks?.find((c) => c?.status !== undefined ? c.status !== "PASSED" : c?.exit_code !== 0);

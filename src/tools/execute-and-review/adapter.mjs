@@ -311,15 +311,12 @@ export async function hydrateContinuation(args, context) {
     );
 
   const callerPlan = args.checks !== undefined;
-  // A zero-attempt handoff has no previous verification plan to inherit.
-  const inheritedChecks =
-    previous.kind === "issue-zero-handoff"
-      ? undefined
-      : verificationChecks(previous.args);
-  const checks =
-    callerPlan || !inheritedChecks ? verificationChecks(args) : inheritedChecks;
-  // A zero-attempt handoff has no earlier plan, so this is the task's first plan.
-  if (!inheritedChecks) requireBroadCheckJustifications({ ...args, checks });
+  if (previous.kind === "issue-zero-handoff")
+    throw Object.assign(new Error("No attempt has run. Use execute_and_review with the first check plan."), {
+      code: "CONTINUATION_CONTEXT_INVALID",
+    });
+  const inheritedChecks = verificationChecks(previous.args);
+  const checks = callerPlan ? verificationChecks(args) : inheritedChecks;
 
   if (args.requirements !== undefined && args.requirements !== previous.args.requirements)
     throw new Error("Use contextUpdates.add_obligation to extend retained requirements");
@@ -433,8 +430,16 @@ export async function executeAndReview(args, context = {}, options = {}) {
         throw new Error(
           "Start the explicit issue with scaffold_tasks before execution",
         );
-      if (issue.suspension && !args.previousAttempt)
-        throw new Error("Resumed issue requires its authenticated handoff");
+      if (issue.suspension && !args.previousAttempt) {
+        // A suspension before attempt one binds the restored tree but has no plan to inherit.
+        const reference = issue.suspension.handoff;
+        if (!reference) throw new Error("Resumed issue requires its authenticated handoff");
+        const handoff = await readTaskHandoff(repository, reference, args.task);
+        if (handoff.kind !== "issue-zero-handoff" || handoff.attempt !== 0 ||
+            handoff.recovery.suspensionRef !== issue.suspension.reference)
+          throw new Error("Use continue_execution with the latest receipt for this resumed issue");
+        args = { ...args, previousAttempt: reference, callerPlan: true };
+      }
       if (!args.previousAttempt)
         await assertLatestAttempt(repository, undefined, args.task, 0);
       delivery = await prepareDelivery(

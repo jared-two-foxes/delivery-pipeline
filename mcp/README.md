@@ -1,6 +1,6 @@
 # Delivery tools over MCP
 
-`server.mjs` serves the 22 delivery tools (`scaffold_tasks`, `execute_and_review`,
+`server.mjs` serves the 23 delivery tools (`scaffold_tasks`, `execute_and_review`, `continue_execution`,
 `checkpoint_verified_task`, `validate_feature`, the recovery tools, `review_changes`, ...) to any MCP host.
 Pi is served all of them. The approval tools show no dialog; the user approves in chat (see "Approvals").
 The CLI and MCP server load the same tools and validator from `src/registry.mjs`.

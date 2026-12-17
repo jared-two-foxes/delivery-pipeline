@@ -45,10 +45,17 @@ export const executorFixture = `
 import fs from 'node:fs';
 if (process.argv[2] !== 'apply') throw Error('executor invocation');
 const input = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
-for (const operation of input.operations) {
+for (const [index, operation] of input.operations.entries()) {
   if (operation.type !== 'edit_file') throw Error('fixture supports edit_file');
   let text = fs.readFileSync(operation.path, 'utf8');
-  for (const edit of operation.edits) text = text.replace(edit.oldText, edit.newText);
+  for (const edit of operation.edits) {
+    if (!text.includes(edit.oldText)) {
+      fs.appendFileSync('.git/trace', 'mismatch\\n');
+      console.log(JSON.stringify({ success: false, operations_applied: index, error: 'Exact text mismatch' }));
+      process.exit(1);
+    }
+    text = text.replace(edit.oldText, edit.newText);
+  }
   fs.writeFileSync(operation.path, text);
 }
 fs.appendFileSync('.git/trace', 'executor\\n');

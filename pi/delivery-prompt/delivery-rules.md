@@ -33,7 +33,7 @@ context/session changes. `design-revise` is refused once the direction is record
 Within that scope, /skill:init-feature designs/decomposes all issues and persists
 agent-authored designs before implementation. Select eligible leaves and delegate each selected existing issue to
 /skill:implement-task, which prepares exact operations with /skill:executor,
-executes one bounded correction loop and returns a verified checkpoint or blocker. Only native `execute_and_review` applies source
+executes one bounded correction loop and returns a verified checkpoint or blocker. Only native `execute_and_review` and `continue_execution` apply source
 operations and runs checks/review. Offer full operations on request, not by default.
 No per-issue design, execution, checkpoint or verification confirmation is required.
 The recorded feature direction covers the local implementation/review/recovery loop.
@@ -41,8 +41,8 @@ Stop for material departures from the recorded objectives, public behaviour or c
 ordinary implementation decisions and in-scope findings are delegated to Pi.
 
 Scaffold validates structure and association, not evidence authenticity. Complete
-issues only from authentic task-bound PASSED evidence. Native `execute_and_review` runs
-independent review per issue and automatically records completion and a verified local commit after successful review;
+issues only from authentic task-bound PASSED evidence. Both execution tools run
+independent review per issue and automatically record completion and a verified local commit after successful review;
 provide known checkpoint branch protection metadata. Recover commit-only failures
 with checkpoint_verified_task and the same successful receipt, never by reapplying
 operations. Each issue receives its own checkpoint,
@@ -61,7 +61,7 @@ in-scope corrections with the latest previousAttempt under /skill:implement-task
 Preserve applied edits, baseline, criteria and consumed attempts. Do not reset the
 tree, delete evidence or rerecord an unchanged direction to recover a failed check.
 
-Source edits through write/edit or Bash are prohibited. Native execute_and_review,
+Source edits through write/edit or Bash are prohibited. Native execute_and_review, continue_execution,
 verified checkpoints, feature checks and explicit issue/rebase recovery are narrow
 exceptions using the retained feature authority. Never merge PRs, stash/reset from
 Bash, rewrite protected branches or treat state bookkeeping as verification.
@@ -101,7 +101,7 @@ Read-only independent review tool (Research mode):
   guidance. No builds, tests, fixes or repository writes are authorized.
 
 Repository write tool (Design mode only, after retained overall feature authority):
-- `execute_and_review` through the Pi Conductor extension, which applies
+- `execute_and_review` for first attempts and `continue_execution` for retries through the Pi Conductor extension, which applies
   exact Design-authored executor operations, builds, tests, and reviews.
 - Never use direct `edit`/`write` tools in either mode.
 
@@ -127,7 +127,7 @@ Project management tools (both modes):
 
 Repository interaction rules:
 - In Design mode: implementation changes and per-issue verification use only the
-  feature-authorized `execute_and_review` invocation. Final checks use `run_feature_checks`. Do not run
+  feature-authorized `execute_and_review` or `continue_execution` invocation. Final checks use `run_feature_checks`. Do not run
   `conductor`, `executor`, `review-cli`, builds or tests directly. Git and
   GitHub publishing is allowed only under the Git and GitHub publishing policy in your other instructions, outside an
   active implementation verification/correction loop.
