@@ -4,7 +4,7 @@
 
 # Pi delivery extension
 
-`index.ts` registers `execute_and_review` and delivery inspection and approval tools.
+`index.ts` registers `execute_and_review`, `continue_execution` and delivery inspection and approval tools.
 The workflow in `delivery.mjs`, `adapter.mjs`, and `pipeline.mjs` owns task
 binding, continuation, and one execution/check/review pass. `workflow.mjs`
 prepares Executor and Review inputs. Shared verification authenticates their results.
@@ -50,7 +50,7 @@ or `/skill:feature-delivery` when autonomous feature implementation is requested
 invoke it explicitly for the complete approved feature workflow. It
 uses `/skill:executor` to author exact operations and the native
 `execute_and_review` tool to apply them under retained overall feature authority.
-`/skill:implement-task` owns task-scoped implementation, correction and checkpoint recovery; the native `execute_and_review` tool remains one bounded Conductor attempt.
+`/skill:implement-task` owns task-scoped implementation, correction and checkpoint recovery; use `execute_and_review` for the first attempt and `continue_execution` for every retry. Each call runs one bounded Conductor attempt.
 `/skill:conductor` covers the standalone runner protocol. The legacy
 `/skill:tdd` direct-edit workflow has been retired; TDD remains an optional
 implementation strategy within Design.

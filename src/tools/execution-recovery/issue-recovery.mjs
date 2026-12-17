@@ -130,6 +130,17 @@ export async function suspendIssue(args, context = {}, options = {}) {
   } catch (error) { return { status: 'BLOCKED', message: error.message, suspensionRef, repository }; }
 }
 
+function ready(handoffRef, consumedAttempts) {
+  const first = consumedAttempts === 0;
+  return {
+    status: 'READY', handoffRef, consumedAttempts,
+    resume: first ? {} : { previousAttempt: handoffRef },
+    message: first
+      ? 'Start the same issue and call execute_and_review with initial checks. Delivery binds the zero-attempt handoff automatically.'
+      : 'Start the same issue and call continue_execution with the returned previousAttempt and fresh input.',
+  };
+}
+
 export async function resumeIssue(args, context = {}, options = {}) {
   let repository, handoffRef;
   try {
@@ -166,8 +177,7 @@ export async function resumeIssue(args, context = {}, options = {}) {
       }, { ...context, directory: repository }, { ...options.scaffoldOptions, authorizeIssueMutation: authenticateIssueMutation });
       requireValue(resumed.ok, resumed.message ?? 'Issue restore transition failed');
       await anchorHandoff(repository, args.task, handoffRef, parked.args.previousAttempt, options);
-      const { input, ...resume } = h.args;
-      return { status: 'READY', handoffRef, consumedAttempts: h.attempt, resume: { ...resume, previousAttempt: handoffRef } };
+      return ready(handoffRef, h.attempt);
     }
     const before = await snapshot(repository);
     // After a killed restore, exact snapshot matching permits evidence-only completion.
@@ -202,9 +212,7 @@ export async function resumeIssue(args, context = {}, options = {}) {
     }, { ...context, directory: repository }, { ...options.scaffoldOptions, authorizeIssueMutation: authenticateIssueMutation });
     requireValue(resumed.ok, resumed.message ?? 'Issue restore transition failed');
     await anchorHandoff(repository, args.task, handoffRef, parked.args.previousAttempt, options);
-    const { input, ...resume } = h.args;
-    return { status: 'READY', handoffRef, consumedAttempts: previous.attempt,
-      resume: { ...resume, previousAttempt: handoffRef }, message: 'Start the same issue, refresh any stale context capsule, and continue with this previousAttempt under the retained feature direction; READY is not PASSED' };
+    return ready(handoffRef, h.attempt);
   } catch (error) { return { status: 'BLOCKED', message: error.message, handoffRef, repository,
     recovery: 'Preserve the saved stash, private refs and old receipts. Inspect conflicts/current source; never reset attempts or replay stash blindly' }; }
 }

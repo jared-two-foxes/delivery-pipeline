@@ -447,10 +447,10 @@ test(
     );
     assert.match(f.g("diff", "--cached"), /partial parent/);
     assert.match(
-      resumed.resume.requirements,
+      (await readEvidence(f.dir, resumed.handoffRef)).args.requirements,
       /Missing prerequisite and regression/,
     );
-    assert.equal(resumed.resume.input, undefined);
+    assert.deepEqual(resumed.resume, { previousAttempt: resumed.handoffRef });
     await f.call("start", { task_id: "F" });
     const bypass = await f.run(await f.args("F"));
     assert.equal(bypass.status, "BLOCKED");
@@ -875,17 +875,18 @@ test(
       f.options,
     );
     assert.equal(refreshed.applicable, true, JSON.stringify(refreshed));
-    const bypass = await f.run(await f.args("F"));
-    assert.equal(bypass.status, "BLOCKED");
-    const freshArgs = await f.args("F");
+    assert.deepEqual(resumed.resume, {});
+    assert.equal(continuation.continuation, undefined);
+    const bypass = await f.run({ previousAttempt: resumed.handoffRef, input: '{"operations":[]}' });
+    assert.equal(bypass.reason, "CONTINUATION_CONTEXT_INVALID");
     const c = await f.finish("F", {
-      ...freshArgs,
-      ...resumed.resume,
-      checks: freshArgs.checks,
-      requirements: undefined,
-      input: '{"operations":[]}',
+      ...await f.args("F"),
+      requirements: "Keep the restored baseline.",
     });
-    assert.equal((await readEvidence(f.dir, c.evidenceRef)).attempt, 1);
+    const first = await readEvidence(f.dir, c.evidenceRef);
+    assert.equal(first.attempt, 1);
+    assert.equal(first.args.previousAttempt, resumed.handoffRef);
+    assert.match(first.args.requirements, /Keep the restored baseline/);
     const chain = await authenticateAttemptChain(
       f.dir,
       c.evidenceRef,

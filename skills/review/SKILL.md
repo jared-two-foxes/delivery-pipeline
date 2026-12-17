@@ -139,7 +139,7 @@ join. For a `:working` review the checkpoint must be outside the repository or g
 
 A v2 request replaces `requirements` with the review `context` and a list of
 `obligations`: questions the review must answer, each with a stable id. Pi sends
-every **task** review (`execute_and_review`) as v2. The standalone
+every **task** review (`execute_and_review` or `continue_execution`) as v2. The standalone
 `review_changes` tool and feature validation still send v1.
 
 ```json

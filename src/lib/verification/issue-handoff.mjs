@@ -125,7 +125,7 @@ export async function inspectIssueAttempt(args, context = {}) {
     return { ok: true, reference: args.reference, task: record.task, consumed_attempts: record.attempt,
       matches_source: equal(await snapshot(repository), record.after),
       review_context: fixed.deliveryContext,
-      continuation: { previousAttempt: args.reference },
-      status: record.result.status, note: 'Inherited context is authoritative; supply previousAttempt, fresh operations and structured updates. Inspect full receipt by reference for diagnostics. Reconcile phase, source and approvals before execution.' };
+      ...(record.attempt ? { continuation: { previousAttempt: args.reference } } : {}),
+      status: record.result.status, note: !record.attempt ? 'Use execute_and_review with initial checks. Delivery binds the zero-attempt handoff automatically.' : 'Call continue_execution with previousAttempt, fresh operations and structured updates. Inspect full receipt by reference for diagnostics. Reconcile phase, source and approvals before execution.' };
   } catch (e) { return { ok: false, message: e.message }; }
 }

@@ -84,9 +84,10 @@ zero-attempt suspension is supported. Inspect DESIGN and suspensionRef.
 
 Design/decompose the new issues, `design-finish`, implement/checkpoint prerequisites,
 then `resume_issue`. Inspect READY, handoffRef, consumed count and returned resume
-fields. READY is not PASSED. Start the same issue, author fresh input, and continue
-using the handoff as previousAttempt. Use `continue_execution` after a consumed attempt
-or `execute_and_review` with the first check plan after zero attempts. Three consumed attempts mean the next is four.
+fields. READY is not PASSED. Start the same issue and author fresh input.
+After a consumed attempt, pass `resume.previousAttempt` to `continue_execution`.
+After zero attempts, call `execute_and_review` with the first check plan and no
+receipt fields. Delivery binds the restored handoff automatically. Three consumed attempts mean the next is four.
 Never reset the issue, weaken criteria/findings or blindly replay old operations.
 Conflicts, stale state or exhausted budgets block with saved work retained.
 Without unfinished work use `design-reopen` directly. Completed nodes remain intact;

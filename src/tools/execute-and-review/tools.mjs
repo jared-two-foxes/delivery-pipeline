@@ -90,49 +90,43 @@ export function createExecuteAndReviewTools(Type) {
     })),
     ...attemptTools(Type, {
       initial: {
-        checkpoint: Type.Optional(
-          Type.Object(
-            {
-              defaultBranch: Type.String({
-                description:
-                  "Known repository default branch; protected from automatic commits",
-              }),
-              protectedBranches: Type.Array(Type.String(), {
-                description: "All additional known protected branches, or []",
-              }),
-            },
-            {
-              additionalProperties: false,
+        checkpoint: Type.Object(
+          {
+            defaultBranch: Type.String({
               description:
-                "Automatic post-review local commit context; branch and original baseline come from the approved feature; inherited on continuation",
-            },
-          ),
+                "Known repository default branch; protected from automatic commits",
+            }),
+            protectedBranches: Type.Array(Type.String(), {
+              description: "All additional known protected branches, or []",
+            }),
+          },
+          {
+            additionalProperties: false,
+            description:
+              "Automatic post-review local commit context; branch and original baseline come from the approved feature; retained for subsequent attempts",
+          },
         ),
-        task: Type.Optional(
-          Type.Object(
-            {
-              featureId: Type.String(),
-              taskId: Type.String(),
-              designRef: Type.String(),
-            },
-            {
-              description:
-                "Scaffold task identity and approved immutable design reference",
-            },
-          ),
+        task: Type.Object(
+          {
+            featureId: Type.String(),
+            taskId: Type.String(),
+            designRef: Type.String(),
+          },
+          {
+            description:
+              "Scaffold task identity and approved immutable design reference",
+          },
         ),
         requirements: Type.Optional(
           Type.String({
             description:
-              "Additional initial scope; inherited original obligations are assembled from persisted records. Omit on continuation and use structured contextUpdates.",
+              "Additional initial scope; inherited original obligations are assembled from persisted records. Use continue_execution for corrections.",
           }),
         ),
-        baseRef: Type.Optional(
-          Type.String({
-            description:
-              "Original task-start full 40-character Git SHA; resolved from the retained receipt on continuation",
-          }),
-        ),
+        baseRef: Type.String({
+          description:
+            "Original task-start full 40-character Git SHA; use the current HEAD after zero-attempt recovery",
+        }),
         checkEnvironmentInputs: Type.Optional(
           Type.Object(
             {
@@ -147,30 +141,28 @@ export function createExecuteAndReviewTools(Type) {
             },
           ),
         ),
-        checks: Type.Optional(
-          Type.Array(
-            Type.Object(
-              {
-                name: Type.String({ minLength: 1, maxLength: 256 }),
-                command: Type.Array(Type.String(), { minItems: 1, maxItems: 64 }),
-                successCondition: Type.Optional(
-                  Type.Array(Type.String(), {
-                    minItems: 1,
-                    maxItems: 64,
-                    description:
-                      "Optional evaluator executable and arguments; Conductor supplies the original exit code and complete output paths via environment variables. Exit 0 permits the next command.",
-                  }),
-                ),
-              },
-              { additionalProperties: false },
-            ),
+        checks: Type.Array(
+          Type.Object(
             {
-              minItems: 1,
-              maxItems: 64,
-              description:
-                "Ordered named verification commands for this task, using executable/argv arrays. Prefer targeted tests for leaves and scoped integration checks for intermediate parents. A bare full-suite command is rejected on the first attempt unless justified in broadCheckJustifications; reserve the full suite for final root verification via validate_feature. Inspect output for actual coverage. The only supported verification format.  Required on the first attempt; continuations may omit it to inherit the retained verification plan. Revise commands through structured repairs; preserve required coverage and validators.",
+              name: Type.String({ minLength: 1, maxLength: 256 }),
+              command: Type.Array(Type.String(), { minItems: 1, maxItems: 64 }),
+              successCondition: Type.Optional(
+                Type.Array(Type.String(), {
+                  minItems: 1,
+                  maxItems: 64,
+                  description:
+                    "Optional evaluator executable and arguments; Conductor supplies the original exit code and complete output paths via environment variables. Exit 0 permits the next command.",
+                }),
+              ),
             },
+            { additionalProperties: false },
           ),
+          {
+            minItems: 1,
+            maxItems: 64,
+            description:
+              "Ordered named verification commands for this task, using executable/argv arrays. Prefer targeted tests for leaves and scoped integration checks for intermediate parents. A bare full-suite command is rejected on the first attempt unless justified in broadCheckJustifications; reserve the full suite for final root verification via validate_feature. Inspect output for actual coverage. The only supported verification format.  Required for initial execution. Revise commands through structured repairs; preserve required coverage and validators.",
+          },
         ),
         broadCheckJustifications: Type.Optional(
           Type.Array(
@@ -198,7 +190,7 @@ export function createExecuteAndReviewTools(Type) {
           ),
         ),
       },
-      shared: {
+      continuation: {
         previousAttempt: Type.Optional(
           Type.String({
             description:
@@ -217,6 +209,18 @@ export function createExecuteAndReviewTools(Type) {
               "Explicit bounded no-source health probe after environment-only credential repair. A failed probe is throttled for five minutes; no assertion of repair grants approval.",
           }),
         ),
+        reviewResume: Type.Optional(
+          Type.Boolean({
+            description:
+              "Continue the previous attempt's independent review from where it stopped instead of reviewing from scratch. " +
+              "Use after a review stopped on a limit (LIMIT_EXCEEDED, BUDGET_EXHAUSTED, CANCELLED) when it was making progress: " +
+              "call continue_execution with previousAttempt, empty operations and a higher reviewMaxToolCalls / reviewMaxTurns. " +
+              "Review limits are cumulative across the resumed attempts, so a raised limit grants exactly the extra headroom. " +
+              "Refused unless the previous attempt retained a resumable review checkpoint and no source operations are applied.",
+          }),
+        ),
+      },
+      shared: {
         reviewContextMaxBytes: Type.Optional(
           Type.Integer({
             minimum: 1024,
@@ -380,16 +384,6 @@ export function createExecuteAndReviewTools(Type) {
               "(forwards to review-cli --max-completion-attempts). Omit to use the review engine default.",
           }),
         ),
-        reviewResume: Type.Optional(
-          Type.Boolean({
-            description:
-              "Continue the previous attempt's independent review from where it stopped instead of reviewing from scratch. " +
-              "Use after a review stopped on a limit (LIMIT_EXCEEDED, BUDGET_EXHAUSTED, CANCELLED) when it was making progress: " +
-              "call continue_execution with previousAttempt, empty operations and a higher reviewMaxToolCalls / reviewMaxTurns. " +
-              "Review limits are cumulative across the resumed attempts, so a raised limit grants exactly the extra headroom. " +
-              "Refused unless the previous attempt retained a resumable review checkpoint and no source operations are applied.",
-          }),
-        ),
       },
 
       async execute(params, host) {
@@ -479,17 +473,39 @@ export function createExecuteAndReviewTools(Type) {
   ];
 }
 
-function attemptTools(Type, { initial, shared, execute }) {
+function attemptTools(Type, { initial, continuation, shared, execute }) {
+  const startFields = { ...initial, ...shared };
+  const retryFields = { ...continuation, ...shared };
+
+  // Direct host calls can bypass JSON Schema validation.
+  function dispatch(fields, retry) {
+    return async (params, host) => {
+      const unsupported = Object.keys(params).find((key) => !Object.hasOwn(fields, key));
+      const hasReference = [params.previousAttempt, params.issueHandoffRef].some(
+        (ref) => typeof ref === "string" && ref.trim(),
+      );
+      if (unsupported !== undefined || retry !== hasReference) {
+        return toolResult({
+          status: "BLOCKED", stage: "PRECHECK", reason: "CONTINUATION_INPUT_INVALID",
+          message: retry
+            ? "Supply previousAttempt or issueHandoffRef and fresh input. Use contextUpdates for changes."
+            : "execute_and_review starts the first attempt only. Use continue_execution to retry.",
+        });
+      }
+      return execute(params, host);
+    };
+  }
+
   return [
     withFailureReporting(defineTool({
       name: "execute_and_review",
       label: "Execute and Review (Conductor)",
       description:
-        "Start one approved task with exact Executor operations, additional scope and ordered checks. Omit both references unless starting from a zero-attempt handoff. " +
+        "Start one approved task with exact Executor operations, additional scope and ordered checks. Delivery binds zero-attempt recovery automatically. " +
         "After checks and independent review pass, record completion and commit a verified checkpoint. " +
-        "Use continue_execution for retries. Legacy continuation calls must match retained context.",
-      parameters: Type.Object({ ...initial, ...shared }),
-      execute,
+        "First attempt only. Use continue_execution for every retry.",
+      parameters: Type.Object(startFields, { additionalProperties: false }),
+      execute: dispatch(startFields, false),
     })),
     withFailureReporting(defineTool({
       name: "continue_execution",
@@ -498,22 +514,8 @@ function attemptTools(Type, { initial, shared, execute }) {
         "Resume one attempt from exactly one applicable issueHandoffRef or latest previousAttempt. " +
         "Delivery authenticates the receipt and tree and inherits obligations and checks. Supply only fresh corrections against the retained tree, " +
         'or input {"operations":[]} for verification only. Use contextUpdates for changes. Commit only after checks and independent review pass.',
-      parameters: Type.Object(shared, { additionalProperties: false }),
-      async execute(params, host) {
-        const unsupported = Object.keys(params).find((key) => !Object.hasOwn(shared, key));
-        const hasReference = [params.previousAttempt, params.issueHandoffRef].some(
-          (ref) => typeof ref === "string" && ref.trim(),
-        );
-        if (unsupported !== undefined || !hasReference) {
-          return toolResult({
-            status: "BLOCKED", stage: "PRECHECK", reason: "CONTINUATION_INPUT_INVALID",
-            message: unsupported !== undefined
-              ? `Unsupported continuation field: ${unsupported}. Use contextUpdates for changes.`
-              : "Supply a previousAttempt or issueHandoffRef to continue.",
-          });
-        }
-        return execute(params, host);
-      },
+      parameters: Type.Object(retryFields, { additionalProperties: false }),
+      execute: dispatch(retryFields, true),
     })),
   ];
 }

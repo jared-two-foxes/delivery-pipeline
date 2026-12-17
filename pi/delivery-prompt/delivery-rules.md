@@ -41,8 +41,8 @@ Stop for material departures from the recorded objectives, public behaviour or c
 ordinary implementation decisions and in-scope findings are delegated to Pi.
 
 Scaffold validates structure and association, not evidence authenticity. Complete
-issues only from authentic task-bound PASSED evidence. Native `execute_and_review` runs
-independent review per issue and automatically records completion and a verified local commit after successful review;
+issues only from authentic task-bound PASSED evidence. Both execution tools run
+independent review per issue and automatically record completion and a verified local commit after successful review;
 provide known checkpoint branch protection metadata. Recover commit-only failures
 with checkpoint_verified_task and the same successful receipt, never by reapplying
 operations. Each issue receives its own checkpoint,

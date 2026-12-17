@@ -103,7 +103,12 @@ test("server lists all 23 delivery tools with real TypeBox schemas", { skip: !in
   const { tools } = await client.listTools();
   assert.equal(tools.length, 23);
   const schema = name => tools.find(tool => tool.name === name).inputSchema;
-  assert.equal(schema("execute_and_review").properties.requirements.type, "string");
+  const initial = schema("execute_and_review");
+  assert.equal(initial.additionalProperties, false);
+  assert.deepEqual([...initial.required].sort(), ["baseRef", "checkpoint", "checks", "input", "task"]);
+  assert.equal(initial.properties.requirements.type, "string");
+  for (const key of ["previousAttempt", "issueHandoffRef", "reviewResume", "reviewProbe"])
+    assert.ok(!(key in initial.properties));
   const retry = schema("continue_execution");
   assert.equal(retry.additionalProperties, false);
   for (const key of ["requirements", "checks", "baseRef", "checkpoint", "task"])
@@ -113,6 +118,27 @@ test("server lists all 23 delivery tools with real TypeBox schemas", { skip: !in
   assert.equal(new Set(tools.map((x) => x.name)).size, 23);
   for (const x of tools) { assert.equal(x.inputSchema.type, "object", x.name); assert.ok(x.description.length > 40, x.name); }
   assert.ok(tools.some((x) => x.name === "approve_feature_direction"));
+});
+
+test("direct tool calls reject crossed attempt fields and missing retry references", async (t) => {
+  const { deliveryTools } = await import("../../src/registry.mjs");
+  const tools = new Map(deliveryTools().map(tool => [tool.name, tool]));
+  const cwd = mkdtempSync(path.join(tmpdir(), "delivery-input-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const input = '{"operations":[]}';
+  const previousAttempt = "sha256:" + "a".repeat(64);
+  for (const [name, args] of [
+    ["execute_and_review", { previousAttempt }],
+    ["execute_and_review", { issueHandoffRef: "pi-issue-context:" + previousAttempt }],
+    ["execute_and_review", { previousAttempt: "" }],
+    ["continue_execution", {}],
+    ["continue_execution", { issueHandoffRef: " " }],
+    ["continue_execution", { previousAttempt, requirements: "" }],
+    ["continue_execution", { previousAttempt, checks: [] }],
+  ]) {
+    const result = await tools.get(name).execute({ input, ...args }, { cwd });
+    assert.equal(result.details.reason, "CONTINUATION_INPUT_INVALID");
+  }
 });
 
 test("server validates arguments against the schema before any tool runs", { skip: !installed && "mcp dependencies not installed" }, async (t) => {

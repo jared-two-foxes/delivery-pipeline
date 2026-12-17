@@ -2101,9 +2101,11 @@ test("headless continuation corrects an exact-text mismatch without replay", int
   assert.equal(await readFile(source, "utf8"), "prefix: pending");
   assert.equal(f.git("rev-parse", "HEAD"), f.base);
   const retry = { previousAttempt, input: JSON.stringify({ operations: [edit("pending", "after")] }) };
-  for (const scope of ["", requirements]) {
-    const mismatch = await invoke("execute_and_review", { ...retry, requirements: scope });
-    assert.equal(mismatch.details?.reason, "CONTINUATION_CONTEXT_INVALID", mismatch.content[0].text);
+  const restart = await invoke("execute_and_review", { ...f.args, input: retry.input });
+  assert.equal(restart.details?.status, "BLOCKED", restart.content[0].text);
+  for (const ref of [{ previousAttempt }, { issueHandoffRef: previousAttempt }]) {
+    const invalid = await invoke("execute_and_review", { ...f.args, ...ref });
+    assert.match(invalid.content[0].text, /must NOT have additional properties/);
   }
   await writeFile(source, "drift");
   const stale = await invoke("continue_execution", retry);

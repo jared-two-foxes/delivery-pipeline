@@ -48,7 +48,7 @@ precomputes source/index transplants to reject conflicts before source writes,
 restores saved work with `git stash apply --index`, and retains a non-PASSED
 `issue-handoff`. READY supplies consumedAttempts and resume arguments without old
 executor input. Start the original issue and continue within the approved feature direction.
-Use the returned handoff as previousAttempt; three attempts mean four next. A
+After a consumed attempt, pass `resume.previousAttempt` to `continue_execution`. Three attempts mean four next. A
 handoffRef recovers interrupted evidence/Scaffold bookkeeping. Read snapshots and
 receipts with inspect_conductor_evidence. Conflicts or unexpected changes block;
 preserve saved refs/stash and reconcile explicitly. Ignore files/generated ignored
@@ -61,8 +61,9 @@ the separate authenticated rebase-reconciliation path before prerequisite checkp
 A started issue with no retained attempt may return to Design through
 `suspend_issue` without `previousAttempt`. This path requires a clean source/index
 and confirms that no attempt receipt exists; it consumes zero attempts. Resume
-returns an authenticated zero-attempt handoff. Call `execute_and_review` with that reference as `previousAttempt`,
-checks and executor input for its first real execution; that execution is attempt 1.
+returns an authenticated zero-attempt handoff. Call `execute_and_review` with the first check plan,
+current baseline, task, checkpoint settings and executor input. Omit both reference
+fields. Delivery authenticates the handoff stored on the issue and records attempt 1.
 Dirty unretained changes or any existing consumed attempt require normal receipt
 reconciliation rather than this path. No dummy Conductor invocation is needed.
 

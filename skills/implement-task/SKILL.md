@@ -120,9 +120,14 @@ attempts. A fresh context may discover the latest receipt through
 when diagnosing a correction. Pass the applicable saved context reference as
 `issueHandoffRef` to continue without copying the receipt hash. For stale context
 or receipt prechecks, use the returned `prepare_issue_handoff` recovery action
-and inspect the latest attempt before retrying. After `resume_issue` and the
-required `start`, pass its execution receipt `handoffRef` as `previousAttempt`.
-For a zero-attempt handoff, use `execute_and_review` with that reference and the first check plan.
+and inspect the latest attempt before retrying. After `resume_issue`, start the same issue and check `consumedAttempts`.
+
+- Zero attempts — call `execute_and_review` with the current baseline, task,
+  checkpoint settings, first check plan and fresh input. Delivery authenticates
+  the restored handoff automatically. Omit both reference fields.
+- One or more attempts — call `continue_execution` with the returned
+  `resume.previousAttempt` and fresh input. For verification alone, use
+  `input: '{"operations":[]}'`.
 
 On `stage: COMMITTED`, completion and the local checkpoint are already recorded.
 Automatic finalization follows the receipt ending the active verification/correction loop.
@@ -312,8 +317,8 @@ through `inspect_conductor_evidence` only when needed. Do not hide Scaffold stat
 the review diff: bookkeeping must be ignored and untracked.
 
 - PASSED: inspect authentic execution, meaningful check output, APPROVED independent
-  review and exact tree/task binding. Native `execute_and_review` automatically
-  records Scaffold completion and runs the verified Git commit command. On
+  review and exact tree/task binding. Both execution tools automatically
+  record Scaffold completion and run the verified Git commit command. On
   `stage: COMMITTED`, use `nextBaseRef`; do not repeat completion or checkpointing.
   If implementation passed but commit finalization blocked, use
   `checkpoint_verified_task` with the same successful receipt and matching scope.
@@ -321,7 +326,7 @@ the review diff: bookkeeping must be ignored and untracked.
   commit, including an empty commit for parent verification. A parent remains incomplete
   after children finish until its original integrated criteria pass independently.
 - NEEDS_DESIGN: inspect actual source/diff and findings, author a minimal correction
-  against the current tree with the latest `previousAttempt`, or use the discovery
+  against the current tree using `continue_execution` with the latest `previousAttempt`, or use the discovery
   exit hatch for additional issues. Never replay the original operations.
 - BLOCKED: stop the current command list, retain evidence and partial work, inspect
   the actual cause and continue an in-scope recoverable correction under the existing
@@ -415,6 +420,6 @@ no attempt exists. When a blocker comes from an obligation the agent itself reco
 delta requests user confirmation. Apply its returned reference through
 contextUpdates.apply_amendment; originals and invocation history remain retained,
 and replacement behavior requires independent verification. For environment-only
-credential rotation use reviewProbe with empty operations; failed probes are bounded
+credential rotation use `continue_execution` and `reviewProbe` with empty operations; failed probes are bounded
 and throttled. Oversized review context can resume with an explicit
 reviewContextMaxBytes allowance increase without dropping obligations.

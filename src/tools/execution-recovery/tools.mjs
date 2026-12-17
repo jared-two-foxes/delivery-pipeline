@@ -19,7 +19,7 @@ export function createExecutionRecoveryTools(Type) {
         description:
           operation === "suspend"
             ? "Explicitly park an unfinished recursive issue using saved Git snapshots/stash and return its graph to design. Preserves index, untracked files, receipts and consumed attempts. Without previousAttempt, requires clean source and no existing attempt receipts (zero attempts consumed). Uses the retained overall feature authorization. Never marks implementation verified."
-            : "Restore saved issue work onto authenticated completed prerequisite checkpoints and retain a baseline handoff without resetting attempts. Uses the retained overall feature authorization. A conflict blocks and preserves saved work. READY is not PASSED; start the same issue and continue within the approved feature direction. Zero-attempt handoffs require freshly supplied verification commands.",
+            : "Restore saved issue work onto authenticated completed prerequisite checkpoints and retain a baseline handoff without resetting attempts. Uses the retained overall feature authorization. A conflict blocks and preserves saved work. READY is not PASSED; start the same issue and continue within the approved feature direction. Use execute_and_review with initial checks after zero attempts. Otherwise use continue_execution with the returned previousAttempt.",
         parameters: Type.Object(
           {
             task: Type.Object({
