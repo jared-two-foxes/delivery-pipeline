@@ -9,6 +9,21 @@ description: >
 
 # Initialize a feature
 
+### Pending operator decisions
+
+When the worker supplies pending decisions, interpret each answer in the context of its
+question. Preserve its effect in the applicable task, using a separate line
+`[decision:REFERENCE] concise decision and its effect` with the supplied reference.
+Summarize the decision without copying sensitive values. During design include the line
+in the relevant Scaffold design summary. For an initial execution use additional
+requirements. On continuation use structured `contextUpdates` with the line in
+`text` (`add_obligation` for new requirements, `correct_assumption` for a correction,
+`annotate` for an informational clarification). Follow normal amendment and design
+approval rules before recording material changes. Never tag an unrelated task or
+use an annotation to weaken requirements. Check retained context before adding a
+duplicate. If the decision cannot be safely incorporated, stop and explain why.
+
+
 If delivery MCP tools are unavailable, use the [CLI instructions](../../docs/codex-cloud.md)
 for the same named tools. Stop on missing prerequisites or a failed review preflight.
 
