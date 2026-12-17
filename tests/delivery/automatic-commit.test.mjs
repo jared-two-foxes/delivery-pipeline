@@ -1,3 +1,4 @@
+import { retainedDecisions } from "../../src/lib/evidence/operator-decisions.mjs";
 import { createValidator, deliveryTools } from "../../src/registry.mjs";
 import { createInvoker } from "../../src/lib/host/invocation.mjs";
 
@@ -1945,12 +1946,21 @@ test(
     delete process.env.REVIEW_FIXTURE_SKIP_REQUIREMENT_IDS;
     process.env.REVIEW_FIXTURE_OBLIGATIONS_ONLY = "1";
     const latest = await inspectIssueAttempt({ reference: first.evidence.reference }, f.context);
+    const ref = "a".repeat(32);
+    const acknowledged = async () => {
+      const feature = (await f.call("list")).feature;
+      return retainedDecisions(f.directory, feature, {
+        ticket: feature.id, branch: feature.branch, baseline: feature.base,
+      }, [ref]);
+    };
+    assert.deepEqual(await acknowledged(), []);
     const delivered = await executeAndCheckpoint({
       ...latest.continuation,
       input: '{"operations":[]}',
-      contextUpdates: [{ kind: "add_obligation", text: "Source ends without a newline", reason: "Discovered while retrying" }],
+      contextUpdates: [{ kind: "add_obligation", text: `[decision:${ref}] Source ends without a newline`, reason: "Discovered while retrying" }],
     }, f.context);
     assert.equal(delivered.status, "PASSED", JSON.stringify(delivered));
+    assert.deepEqual(await acknowledged(), [ref]);
     const [, second] = await requestLog(log);
     assert.deepEqual(second.obligations.filter((o) => o.id.startsWith("requirement:")).map((o) => o.id),
       ["requirement:R1", "requirement:R2"]);
