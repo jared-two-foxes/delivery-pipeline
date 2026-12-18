@@ -276,13 +276,19 @@ export function createExecuteAndReviewTools(Type) {
                 {
                   kind: Type.Literal("repair_check"),
                   checkId: Type.String(),
-                  command: Type.Optional(
-                    Type.Array(Type.String(), { minItems: 1 }),
-                  ),
-                  useMeaningfulTestEvaluator: Type.Optional(Type.Literal(true)),
+                  command: Type.Array(Type.String(), { minItems: 1 }),
                   reason: Type.String(),
                 },
-                { additionalProperties: false },
+                { additionalProperties: false, description: "Replace only the invocation. Keep coverage and the existing evaluator." },
+              ),
+              Type.Object(
+                {
+                  kind: Type.Literal("repair_check"),
+                  checkId: Type.String(),
+                  useMeaningfulTestEvaluator: Type.Literal(true),
+                  reason: Type.String(),
+                },
+                { additionalProperties: false, description: "Repair a malformed test evaluator after authenticated redesign. Preserve the command." },
               ),
               Type.Object(
                 {
