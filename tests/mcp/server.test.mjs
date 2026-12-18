@@ -120,6 +120,30 @@ test("server lists all 23 delivery tools with real TypeBox schemas", { skip: !in
   assert.ok(tools.some((x) => x.name === "approve_feature_direction"));
 });
 
+test("native repair schemas expose mutually exclusive command and evaluator repairs", async (t) => {
+  const { deliveryTools, createValidator } = await import("../../mcp/server.mjs");
+  const { client, close } = await connect(deliveryTools());
+  t.after(close);
+  const { tools } = await client.listTools();
+  const validate = createValidator();
+  const base = { kind: "repair_check", checkId: "CLI", reason: "Correct invocation" };
+  const command = ["cargo", "test", "cli"];
+  for (const name of ["execute_and_review", "continue_execution"]) {
+    const updates = tools.find(tool => tool.name === name).inputSchema.properties.contextUpdates;
+    // A provider requiring every property in a branch must still allow either repair.
+    const repairs = updates.items.anyOf.filter(branch => branch.properties.kind.const === "repair_check");
+    assert.equal(repairs.length, 2);
+    for (const branch of repairs)
+      assert.deepEqual(new Set(branch.required), new Set(Object.keys(branch.properties)));
+    const accepts = fields => validate(updates, [{ ...base, ...fields }]) === true;
+    assert.ok(accepts({ command }), name);
+    assert.ok(accepts({ useMeaningfulTestEvaluator: true }), name);
+    for (const fields of [{}, { command, useMeaningfulTestEvaluator: true },
+      { command, useMeaningfulTestEvaluator: false }, { command: [] }, { command: "cargo test" }])
+      assert.equal(accepts(fields), false, name + JSON.stringify(fields));
+  }
+});
+
 test("direct tool calls reject crossed attempt fields and missing retry references", async (t) => {
   const { deliveryTools } = await import("../../src/registry.mjs");
   const tools = new Map(deliveryTools().map(tool => [tool.name, tool]));

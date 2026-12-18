@@ -45,6 +45,15 @@ append to history. The original contract cannot be replaced. An invocation
 repair preserves check names, order, semantic validators and coverage.
 `add_check` extends coverage.
 
+Each `repair_check` supplies exactly one of `command` or `useMeaningfulTestEvaluator`.
+For an invocation repair (including a formatter), omit the evaluator field entirely.
+Never send it as false or null. For example, to replace an auto-fixing invocation
+with a read-only check of the same workspace:
+
+```json
+{"kind":"repair_check","checkId":"format","command":["cargo","fmt","--all","--","--check"],"reason":"Check the same workspace without writing source files"}
+```
+
 To replace a malformed evaluator for a recognized test runner, suspend the
 issue, record the revised approved design, resume it and start the same issue.
 Continue from the resume handoff with a structured update such as:
