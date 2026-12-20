@@ -12,7 +12,8 @@ import { approvedIssue, issueDesignRequirements, issueRequirements } from "../..
 import { issueExecutionScope } from "../../lib/verification/issue-scope.mjs";
 import { verificationChecks, correctionVerification } from "../../lib/verification/checks.mjs";
 import { prepareWorkflow, decodeWorkflow, validateWorkflowPreparation } from "./workflow.mjs";
-import { invoke, runConductor, DEFAULT_TIMEOUT_MS } from "../../lib/conductor/client.mjs";
+import { executeWorkflow } from "../../lib/commands/workflow.mjs";
+import { invoke } from "../../lib/conductor/client.mjs";
 import { requireBroadCheckJustifications } from "../../lib/verification/check-scope.mjs";
 import { validateBinding } from "../../lib/delivery-state/binding.mjs";
 import { snapshot, baselineMismatch } from "../../lib/git/snapshot.mjs";
@@ -232,22 +233,21 @@ async function executeAttempt(args, context = {}, options = {}) {
     options.onPrepared?.(workflow);
     if (options.runWorkflow) return await options.runWorkflow(workflow);
     const { request } = workflow;
-    const invokeConductor =
-      options.invokeConductor ??
-      ((requestJson, timeoutMs) =>
-        runConductor(requestJson, {
-          cwd: repository,
-          signal: context.abort,
-          timeoutMs,
-        }));
-    const response = await invokeConductor(
-      JSON.stringify(request),
-      args.workflowTimeoutMs ?? DEFAULT_TIMEOUT_MS,
-    );
-    let conductor;
+    let response, conductor;
     try {
-      conductor = await decodeWorkflow(request, response, workflow.inputs);
+      const runner = await executeWorkflow(request, {
+        cwd: repository,
+        signal: context.abort,
+        timeoutMs: args.workflowTimeoutMs,
+        invoke: options.invokeConductor,
+        onResponse: raw => {
+          response = raw;
+          options.onResponse?.(raw);
+        },
+      });
+      conductor = await decodeWorkflow(request, runner, response.code, workflow.inputs);
     } catch (error) {
+      if (!response) throw error;
       return outcome("BLOCKED", "CONDUCTOR", {
         repository,
         reason: ["CHECK_MODIFIED_SOURCE", "STAGE_RECEIPT_MISSING"].includes(error.code)
@@ -734,20 +734,10 @@ export async function executeAndReview(args, context = {}, options = {}) {
       verificationBoundary,
       onPrepared: (prepared) => {
         workflow = prepared;
+        request = prepared.request;
       },
-      invokeConductor: async (json) => {
-        request = JSON.parse(json);
-        response = await (
-          options.invokeConductor ??
-          ((body, timeoutMs) =>
-            runConductor(body, {
-              cwd: repository,
-              signal: context.abort,
-              timeoutMs,
-            }))
-        )(json, args.workflowTimeoutMs ?? DEFAULT_TIMEOUT_MS);
-        return response;
-      },
+      invokeConductor: options.invokeConductor,
+      onResponse: raw => { response = raw; },
     });
     const after = await snapshot(repository);
     const unmet = result.status === "PASSED"

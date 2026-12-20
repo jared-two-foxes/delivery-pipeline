@@ -6,6 +6,7 @@ data contracts and reusable functions needed by multiple extension callers.
 | Directory | Owns |
 |---|---|
 | `scaffold/` | Feature, issue, binding, and request types; structural request/response validation; issue requirement formatting |
+| [`commands/`](commands/README.md) | Ordered command execution, subprocess limits and workflow transport |
 | `verification/` | Issue handoff storage (`issue-handoff.mjs`), verification plans and repair rules, result semantics, review handoffs, receipt applicability, attempt ancestry, and checkpoint history |
 | `evidence/` | Content-addressed receipt persistence and integrity checks |
 | `failure/` | One failure envelope for every tool: the code-to-remedy table (`codes.mjs`), envelope building and best-effort ledger recording (`report.mjs`), and the tool wrapper (`tool.mjs`) |
@@ -22,8 +23,8 @@ perform lifecycle writes after the relevant shared authentication succeeds.
 
 Execute and Review composes the execution/check/review pass in `workflow.mjs`.
 Its check replay code emits authenticated retained output. Verification code
-determines whether that output can be reused. Feature Validation owns check
-subprocesses and applies the final full-workspace gate. Task passes retain their
+determines whether that output can be reused. Feature Validation applies the final full-workspace
+gate through the same command interface used by tasks and rebase recovery. Task passes retain their
 targeted check gate.
 
 Checkpoint creation has three explicit layers.

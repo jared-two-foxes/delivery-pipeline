@@ -1,7 +1,7 @@
 // Compose and decode one bounded execution/check/review pass.
 import { mkdir, mkdtemp, writeFile, lstat, realpath } from "node:fs/promises";
 import path from "node:path";
-import { conductorRequest, decodeRunner, toolOutput } from "../../lib/conductor/client.mjs";
+import { conductorRequest, toolOutput } from "../../lib/conductor/client.mjs";
 import { executorExecutable, executorInput, executorStep } from "../../lib/executor/client.mjs";
 import { deliveryReviewSettings, reviewExecutable } from "../../lib/review/client.mjs";
 import {
@@ -51,8 +51,7 @@ export async function prepareWorkflow(repository, root, args, checks) {
   return { request, inputs };
 }
 
-export async function decodeWorkflow(request, response, inputs) {
-  const runner = decodeRunner(request, response);
+export async function decodeWorkflow(request, runner, code, inputs) {
   const toolOutputs = {};
   const execution = await toolOutput(request, runner, runner.commands[0]);
   if (execution !== undefined) toolOutputs.execution = execution;
@@ -64,7 +63,7 @@ export async function decodeWorkflow(request, response, inputs) {
     request,
     runner,
     toolOutputs,
-    response.code,
+    code,
     "conductor.result/v2",
     inputs.execution.operations.length,
   );

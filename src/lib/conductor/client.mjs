@@ -21,10 +21,11 @@ export function conductorRequest(repository, directory, commands) {
   };
 }
 
-export function runConductor(requestJson, { cwd, signal, timeoutMs } = {}) {
-  return invoke(process.env.CONDUCTOR_BIN ?? "conductor", ["run", "--request", "-"], {
+export function runConductor(requestJson, { cwd, env = process.env, signal, timeoutMs } = {}) {
+  return invoke(env.CONDUCTOR_BIN ?? "conductor", ["run", "--request", "-"], {
     cwd,
     signal,
+    env,
     input: requestJson,
     timeoutMs: timeoutMs ?? DEFAULT_TIMEOUT_MS,
   });
@@ -40,10 +41,11 @@ export function decodeRunner(request, response) {
 export async function invoke(
   program,
   args,
-  { cwd, signal, input, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
+  { cwd, env, signal, input, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
 ) {
   return new Promise((resolve, reject) => {
     const child = spawn(program, args, {
+      env,
       cwd,
       detached: process.platform !== "win32",
       shell: false,

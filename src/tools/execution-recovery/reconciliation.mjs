@@ -8,13 +8,13 @@ import { git, assertNoGitOperation } from '../../lib/git/tree.mjs';
 import { snapshot } from '../../lib/git/snapshot.mjs';
 import { digest, retainFeatureEvidence, readFeatureEvidence } from '../../lib/evidence/store.mjs';
 import { scaffoldFeatureOrNull, scaffoldTasks } from '../scaffold/adapter.mjs';
-import { planFor, meaningful, approvedDesign, featureRequirements, reviewScope } from '../../lib/verification/feature.mjs';
+import { planFor, approvedDesign, featureRequirements, reviewScope } from '../../lib/verification/feature.mjs';
 import { foreignHistoryRequirements, verifyHistory } from '../../lib/verification/history.mjs';
 import { planRewrite } from '../../lib/verification/rewrite-history.mjs';
 import { approved } from '../../lib/authorization/feature.mjs';
 import { monitorTrackedInputs } from '../../lib/git/monitor.mjs';
 import { reviewChanges } from '../../lib/review/adapter.mjs';
-import { runCheck } from '../feature-validation/check-process.mjs';
+import { projectChecks } from '../../lib/verification/project-checks.mjs';
 import { carryRequirementEvidence as carry } from '../checkpoint/requirement-evidence.mjs';
 
 const requireValue = (ok, message) => { if (!ok) throw new Error(message); };
@@ -120,15 +120,10 @@ export async function rewriteFeatureHistory(args, context = {}, options = {}) {
     await unchanged();
     monitor = monitorTrackedInputs(repository);
     const checks = [];
-    let outcome;
-    for (const check of plan.checks) {
-      const output = await runCheck(check.command, { cwd: repository, signal: context.abort, timeoutMs: plan.timeoutMs });
-      checks.push({ name: check.name, definition: check, ...output, meaningful: meaningful(check, output) });
-      await unchanged();
-      if (output.problem || output.exit_code === null) { outcome = result('BLOCKED', 'Check indeterminate: ' + (output.problem ?? check.name)); break; }
-      if (output.exit_code !== 0) { outcome = result('NEEDS_DESIGN', 'Rebased project check failed: ' + check.name); break; }
-      if (!checks.at(-1).meaningful) { outcome = result('BLOCKED', 'Meaningful coverage not established: ' + check.name); break; }
-    }
+    const failure = await projectChecks(plan, {
+      cwd: repository, signal: context.abort, checks, unchanged, rebased: true,
+    });
+    let outcome = failure && result(failure.status, failure.message);
     let review = null;
     if (!outcome) {
       review = await reviewChanges({ ...plan.review, repository, baseRef: args.upstreamBaseRef, headRef: args.headRef,

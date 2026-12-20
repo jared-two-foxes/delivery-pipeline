@@ -3,7 +3,8 @@ import { workDirectory } from "../../lib/git/workspace.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { lstat, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
-import { conductorRequest, decodeRunner, runConductor, toolOutput } from "../../lib/conductor/client.mjs";
+import { executeWorkflow } from "../../lib/commands/workflow.mjs";
+import { conductorRequest, toolOutput } from "../../lib/conductor/client.mjs";
 import { git } from "../../lib/git/tree.mjs";
 import { requireFeatureAuthorization } from "../scaffold/feature-authorization.mjs";
 import { authenticateTaskEvidence } from "../../lib/verification/task-evidence.mjs";
@@ -80,21 +81,14 @@ export async function finalizeVerifiedTask(args, context = {}, options = {}) {
       JSON.stringify(request),
       { mode: 0o600, flag: "wx" },
     );
-    const response = await (
-      options.invokeFinalization ??
-      ((body) =>
-        runConductor(body, {
-          cwd: repository,
-          signal: context.abort,
-          timeoutMs: options.timeoutMs,
-        }))
-    )(JSON.stringify(request));
-    await writeFile(
-      path.join(directory, "response.json"),
-      JSON.stringify(response),
-      { mode: 0o600, flag: "wx" },
-    );
-    const runner = decodeRunner(request, response);
+    const runner = await executeWorkflow(request, {
+      cwd: repository,
+      signal: context.abort,
+      timeoutMs: options.timeoutMs,
+      invoke: options.invokeFinalization,
+      onResponse: raw => writeFile(path.join(directory, "response.json"), JSON.stringify(raw),
+        { mode: 0o600, flag: "wx" }),
+    });
     const text = await toolOutput(request, runner, runner.commands[0]);
     const result = text === undefined ? null : JSON.parse(text);
     requireValue(

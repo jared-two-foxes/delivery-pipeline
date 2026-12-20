@@ -24,7 +24,6 @@ import { scaffoldCommand } from '../../lib/scaffold/contracts.mjs';
 import { reviewChanges } from '../../lib/review/adapter.mjs';
 import {
   planFor,
-  meaningful,
   approvedDesign,
   featureRequirements,
   reviewScope,
@@ -33,7 +32,7 @@ import {
   obligationsToAssess,
 } from '../../lib/verification/feature.mjs';
 import { monitorTrackedInputs } from '../../lib/git/monitor.mjs';
-import { runCheck } from './check-process.mjs';
+import { projectChecks } from '../../lib/verification/project-checks.mjs';
 import { obligationsVerified, findingObligations } from '../../lib/verification/obligations.mjs';
 import { authenticateAmendment } from '../../lib/authorization/amendment.mjs';
 import {
@@ -243,20 +242,11 @@ export async function validateFeature(args, context = {}, options = {}) {
         current.feature.validation?.current === record.attemptId, 'Source, task graph or active validation changed; reconcile');
       record.after = current.before;
     };
-    for (const check of plan.checks) {
-      const checkClock = stopwatch();
-      monitor.mark('check', check.name);
-      const output = await runCheck(check.command, { cwd: repository, signal: context.abort, timeoutMs: plan.timeoutMs });
-      checkTimings.push({ name: check.name, started_at: checkClock.startedAt, duration_ms: checkClock.elapsed() });
-      record.checks.push({ name: check.name, definition: check, ...output, meaningful: meaningful(check, output) });
-      await unchanged();
-      if (output.problem || output.exit_code === null) {
-        record.result = result('BLOCKED', { message: 'Check indeterminate: ' + (output.problem ?? check.name) }); break;
-      }
-      if (output.exit_code !== 0) { record.result = result('NEEDS_DESIGN', { message: 'Project check failed: ' + check.name }); break; }
-      if (!record.checks.at(-1).meaningful) { record.result = result('BLOCKED', { message: 'Meaningful coverage not established: ' + check.name }); break; }
-    }
-    if (record.checks.length === plan.checks.length && record.checks.every(c => c.meaningful)) {
+    const failure = await projectChecks(plan, {
+      cwd: repository, signal: context.abort, checks: record.checks, unchanged, monitor, checkTimings,
+    });
+    if (failure) record.result = result(failure.status, { message: failure.message });
+    else {
       await options.interrupt?.('beforeReview');
       const reviewClock = stopwatch();
       monitor.mark('review');
@@ -374,20 +364,11 @@ export async function runFeatureChecks(args, context = {}, options = {}) {
         'Source, task graph or validation state changed; reconcile');
       record.after = current.before;
     };
-    for (const check of plan.checks) {
-      const checkClock = stopwatch();
-      monitor.mark('check', check.name);
-      const output = await runCheck(check.command, { cwd: repository, signal: context.abort, timeoutMs: plan.timeoutMs });
-      checkTimings.push({ name: check.name, started_at: checkClock.startedAt, duration_ms: checkClock.elapsed() });
-      record.checks.push({ name: check.name, definition: check, ...output, meaningful: meaningful(check, output) });
-      await unchanged();
-      if (output.problem || output.exit_code === null) {
-        record.result = checksResult('BLOCKED', { message: 'Check indeterminate: ' + (output.problem ?? check.name) }); break;
-      }
-      if (output.exit_code !== 0) { record.result = checksResult('NEEDS_DESIGN', { message: 'Project check failed: ' + check.name }); break; }
-      if (!record.checks.at(-1).meaningful) { record.result = checksResult('BLOCKED', { message: 'Meaningful coverage not established: ' + check.name }); break; }
-    }
-    if (record.checks.length === plan.checks.length && record.checks.every(c => c.meaningful))
+    const failure = await projectChecks(plan, {
+      cwd: repository, signal: context.abort, checks: record.checks, unchanged, monitor, checkTimings,
+    });
+    if (failure) record.result = checksResult(failure.status, { message: failure.message });
+    else
       record.result = checksResult('PASSED', { message: 'Build and tests passed with meaningful output. No independent feature review was performed.' });
     monitor.mark('retention');
     await unchanged({ fresh: true });
