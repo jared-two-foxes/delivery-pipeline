@@ -1,6 +1,6 @@
+import { requireRecordedPass } from '../../lib/verification/recorded-pass.mjs';
 // One explicit local checkpoint, never task selection, source editing or publishing.
 import { authenticateTaskEvidence } from '../../lib/verification/task-evidence.mjs';
-import { requireCurrentFeatureReceipt } from '../../lib/verification/feature-instance.mjs';
 export { authenticateTaskEvidence } from '../../lib/verification/task-evidence.mjs';
 import { verifyHistory } from '../../lib/verification/history.mjs';
 import { open, readFile, rename, unlink, lstat } from 'node:fs/promises';
@@ -77,11 +77,7 @@ export async function checkpointVerifiedTask(args, { feature } = {}, context = {
     const { taskId, ...featureScope } = scope;
     const record = await authenticateTaskEvidence(repository, args.evidenceRef, args.task);
     const task = feature?.tasks?.[args.task.taskId];
-    requireValue(feature?.id === args.task.featureId && feature.design_ref === args.task.designRef && task?.status === 'completed' &&
-      task.history.some(h => h.evidence?.reference === args.evidenceRef && h.evidence?.source === 'conductor' &&
-        h.evidence?.result === 'PASSED' && h.evidence?.feature_id === args.task.featureId && h.evidence?.task_id === args.task.taskId),
-    'Scaffold must record completion with matching Conductor evidence');
-    requireCurrentFeatureReceipt(feature, record);
+    requireRecordedPass(feature, args.task, args.evidenceRef, record);
     requireValue(feature.original_baseline === args.featureBaseRef, 'Original feature baseline mismatch: Scaffold records ' + feature.original_baseline);
     // The ledger records the history so far, and Scaffold requires this checkpoint to continue from
     // its head. Before the checkpoint is recorded that head is where the task started; after a lost

@@ -166,7 +166,7 @@ export async function fixture(t) {
         feature_id: "F5",
         task_id: id,
         result: "PASSED",
-        source: "conductor",
+        source: "delivery-pipeline",
         reference: attempt.evidence.reference,
         summary: "Verified task",
       },

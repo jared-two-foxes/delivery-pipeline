@@ -1,5 +1,6 @@
 // A terminal task receipt is stored as a ledger artifact AND recorded as the task's next attempt.
 // Scaffold then requires a completion to cite the receipt of a recorded PASSED attempt.
+import { TASK_ISSUER } from "../verification/recorded-pass.mjs";
 import { retainEvidence, readEvidence } from "./store.mjs";
 import { isDeepStrictEqual as equal } from "node:util";
 import { scaffoldCall } from "../scaffold/client.mjs";
@@ -12,6 +13,7 @@ const record_ = (repository, reference, record, options) =>
       feature_id: record.task.featureId,
       task_id: record.task.taskId,
       payload: {
+        issuer: TASK_ISSUER,
         attempt: record.attempt,
         status: record.result.status,
         receipt: reference,

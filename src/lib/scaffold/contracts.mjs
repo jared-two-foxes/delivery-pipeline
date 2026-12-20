@@ -315,9 +315,10 @@ export function validateRequest(params) {
       "Invalid direction approval",
     );
   } else if (operation === "attempt-record") {
-    fields(payload, ["attempt", "status", "receipt", "base", "tree"]);
+    fields(payload, ["attempt", "status", "receipt", "base", "tree", "issuer"]);
     requireValue(
-      Number.isSafeInteger(payload.attempt) && payload.attempt >= 1 &&
+      (payload.issuer === undefined || text(payload.issuer)) &&
+        Number.isSafeInteger(payload.attempt) && payload.attempt >= 1 &&
         ["PASSED", "NEEDS_DESIGN", "BLOCKED"].includes(payload.status) &&
         isReference(payload.receipt) && isCommit(payload.base) && isCommit(payload.tree),
       "Invalid attempt record",

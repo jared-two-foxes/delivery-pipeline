@@ -172,7 +172,7 @@ async function fixture(t) {
       payload: {
         feature_id: "F",
         task_id: id,
-        source: "conductor",
+        source: "delivery-pipeline",
         result: "PASSED",
         reference: r.evidence.reference,
         summary: "Checks and review passed",
@@ -1152,7 +1152,7 @@ test(
     const completion = await scaffoldTasks({
       operation: "complete", feature_id: "F", task_id: "F",
       payload: {
-        feature_id: "F", task_id: "F", source: "conductor", result: "PASSED",
+        feature_id: "F", task_id: "F", source: "delivery-pipeline", result: "PASSED",
         reference: first.evidence.reference, summary: "Stale previous attempt",
       },
     }, context, f.options.scaffoldOptions);

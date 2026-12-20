@@ -167,3 +167,19 @@ Tests that drive the real Scaffold CLI need it installed (CI checks out `jared-t
 ## Licence
 
 MIT; see [`LICENSE`](LICENSE).
+
+### Verification ledger compatibility
+
+Install Scaffold with BOT-180 support before upgrading the pipeline. Attempt
+records now identify delivery-pipeline as the issuer, independently of the
+command runner. The pipeline authenticates the underlying task receipt and
+matches its instance, design, attempt number, base and tree at checkpoint and
+final validation. Historical attempts without an issuer retain their original
+completion metadata. No history rewrite is needed.
+
+Feature validation declares its check names and review requirement to Scaffold
+at the start. Pi and MCP result schemas stay unchanged. The pipeline verifies
+retained results before sign-off even when the user has switched branches.
+These checks assume a trusted local receipt writer. Content hashes detect
+changed artifacts but cannot authenticate someone able to replace the entire
+local ledger and its artifacts.

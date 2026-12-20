@@ -128,7 +128,7 @@ test("a receipt is a ledger artifact, its attempt is recorded, and completion mu
 
   // Scaffold refuses a completion that does not cite a recorded PASSED attempt.
   const forged = await scaffoldTasks({ operation: "complete", feature_id: "F1", task_id: "a",
-    payload: { feature_id: "F1", task_id: "a", result: "PASSED", source: "conductor", reference: "sha256:" + "0".repeat(64), summary: "x" } }, f.context);
+    payload: { feature_id: "F1", task_id: "a", result: "PASSED", source: "delivery-pipeline", reference: "sha256:" + "0".repeat(64), summary: "x" } }, f.context);
   assert.equal(forged.ok, false);
   assert.match(forged.stderr, /recorded PASSED attempt/);
   // The message names the rule that fired, not a generic "inspect persisted state".
@@ -142,7 +142,7 @@ test("two dependent tasks complete and checkpoint into one chain that verifies a
     const result = await f.attempt(taskId);
     assert.equal(result.status, "PASSED", JSON.stringify(result));
     await recordTaskRequirementEvidence(f.dir, "F1", taskId, result.evidence.reference);
-    await f.call("complete", { feature_id: "F1", task_id: taskId, result: "PASSED", source: "conductor",
+    await f.call("complete", { feature_id: "F1", task_id: taskId, result: "PASSED", source: "delivery-pipeline",
       reference: result.evidence.reference, summary: "Checks and review passed" }, taskId);
     const checkpoint = await f.checkpoint(taskId, result.evidence.reference);
     assert.equal(checkpoint.ok, true, JSON.stringify(checkpoint));
@@ -198,7 +198,7 @@ test("checkpoints still line up with completed tasks after a rebase is recorded 
     await f.call("start", undefined, id);
     const result = await f.attempt(id);
     await recordTaskRequirementEvidence(f.dir, "F1", id, result.evidence.reference);
-    await f.call("complete", { feature_id: "F1", task_id: id, result: "PASSED", source: "conductor",
+    await f.call("complete", { feature_id: "F1", task_id: id, result: "PASSED", source: "delivery-pipeline",
       reference: result.evidence.reference, summary: "ok" }, id);
     assert.equal((await f.checkpoint(id, result.evidence.reference)).ok, true);
   }
