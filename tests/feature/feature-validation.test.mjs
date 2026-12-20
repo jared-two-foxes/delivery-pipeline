@@ -9,7 +9,7 @@ import {
   runFeatureChecks,
   inspectFeatureValidation,
 } from "../../src/tools/feature-validation/feature.mjs";
-import { runCheck } from "../../src/tools/feature-validation/check-process.mjs";
+import { runCheck } from "../../src/lib/commands/check-process.mjs";
 import { artifactPath, integration, fixture, finished } from "../helpers/feature-fixture.mjs";
 import { requirementBinding } from "../../src/lib/verification/requirements.mjs";
 import { rebindFeatureRequirementEvidence } from "../../src/tools/execution-recovery/requirement-rebinding.mjs";

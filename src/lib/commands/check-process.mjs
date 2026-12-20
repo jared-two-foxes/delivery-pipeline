@@ -1,9 +1,10 @@
 // Bounded verification subprocesses. No shell interpolation, retries or source operations.
 import { spawn } from 'node:child_process';
 
-export async function runCheck(command, { cwd, signal, timeoutMs = 300000 } = {}) {
+export async function runCheck(command, { cwd, env, signal, timeoutMs = 300000 } = {}) {
   return new Promise(resolve => {
-    let child, timer, bytes = 0, stdout = '', stderr = '', problem, killTimer;
+    let child, timer, bytes = 0, problem, killTimer;
+    const stdout = [], stderr = [];
     const stop = reason => {
       problem ??= reason;
       if (!child?.pid) return;
@@ -15,19 +16,19 @@ export async function runCheck(command, { cwd, signal, timeoutMs = 300000 } = {}
         killTimer ??= setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, 250);
       }
     };
-    if (signal?.aborted) return resolve({ exit_code: null, stdout, stderr, problem: 'CANCELLED' });
-    try { child = spawn(command[0], command.slice(1), { cwd, shell: false, windowsHide: true,
+    if (signal?.aborted) return resolve({ exit_code: null, stdout: '', stderr: '', problem: 'CANCELLED' });
+    try { child = spawn(command[0], command.slice(1), { cwd, env, shell: false, windowsHide: true,
       detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] }); }
-    catch (error) { return resolve({ exit_code: null, stdout, stderr, problem: error.message }); }
+    catch (error) { return resolve({ exit_code: null, stdout: '', stderr: '', problem: error.message }); }
     const abort = () => stop('CANCELLED');
     signal?.addEventListener('abort', abort, { once: true });
     timer = setTimeout(() => stop('TIMEOUT'), timeoutMs);
-    const collect = name => chunk => {
+    const collect = stream => chunk => {
       bytes += chunk.length;
       if (bytes > 65536) { stop('OUTPUT_LIMIT'); return; }
-      if (name === 'stdout') stdout += chunk.toString('utf8'); else stderr += chunk.toString('utf8');
+      stream.push(chunk);
     };
-    child.stdout.on('data', collect('stdout')); child.stderr.on('data', collect('stderr'));
+    child.stdout.on('data', collect(stdout)); child.stderr.on('data', collect(stderr));
     child.on('error', error => { problem = error.code ?? error.message; });
     child.on('close', (code, killedBy) => {
       clearTimeout(timer); signal?.removeEventListener('abort', abort);
@@ -36,7 +37,8 @@ export async function runCheck(command, { cwd, signal, timeoutMs = 300000 } = {}
       if (problem && process.platform !== 'win32' && child.pid) {
         try { process.kill(-child.pid, 'SIGKILL'); } catch {}
       }
-      resolve({ exit_code: code, stdout, stderr, ...(problem || killedBy ? { problem: problem ?? killedBy } : {}) });
+      resolve({ exit_code: code, stdout: Buffer.concat(stdout).toString('utf8'),
+        stderr: Buffer.concat(stderr).toString('utf8'), ...(problem || killedBy ? { problem: problem ?? killedBy } : {}) });
     });
   });
 }

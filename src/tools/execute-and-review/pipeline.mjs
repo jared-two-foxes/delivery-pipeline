@@ -19,7 +19,8 @@ import {
   rm,
 } from "node:fs/promises";
 import { isDeepStrictEqual as equal } from "node:util";
-import { validateRunner, runConductor, toolOutput, DEFAULT_TIMEOUT_MS } from "../../lib/conductor/client.mjs";
+import { executeWorkflow } from "../../lib/commands/workflow.mjs";
+import { toolOutput } from "../../lib/conductor/client.mjs";
 import { normalizeWorkflow } from "../../lib/verification/workflow.mjs";
 import { snapshot } from "../../lib/git/snapshot.mjs";
 import { retainEvidence, readEvidence } from "../../lib/evidence/store.mjs";
@@ -555,25 +556,17 @@ export async function runPipeline(meta, feature, context, options = {}) {
   );
   let response, runner, problem, problemCode;
   try {
-    response = await (
-      options.invokeConductor ??
-      ((body, timeoutMs) =>
-        runConductor(body, {
-          cwd: meta.repository,
-          signal: context.abort,
-          timeoutMs,
-        }))
-    )(
-      JSON.stringify(plan.deliveryRequest),
-      meta.args.workflowTimeoutMs ?? DEFAULT_TIMEOUT_MS,
-    );
-    await writeFile(
-      path.join(root, "response.json"),
-      JSON.stringify(response),
-      { flag: "wx", mode: 0o600 },
-    );
-    runner = JSON.parse(response.stdout);
-    validateRunner(plan.deliveryRequest, runner, response.code);
+    runner = await executeWorkflow(plan.deliveryRequest, {
+      cwd: meta.repository,
+      signal: context.abort,
+      timeoutMs: meta.args.workflowTimeoutMs,
+      invoke: options.invokeConductor,
+      onResponse: async raw => {
+        response = raw;
+        await writeFile(path.join(root, "response.json"), JSON.stringify(raw),
+          { flag: "wx", mode: 0o600 });
+      },
+    });
   } catch (error) {
     problem = error.message;
     problemCode = error.code;
