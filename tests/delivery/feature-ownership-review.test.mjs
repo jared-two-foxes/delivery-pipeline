@@ -132,7 +132,7 @@ async function attempt(w, taskId, { answer = (a) => a, review = {}, previousAtte
 async function checkpoint(w, taskId, result) {
   await recordTaskRequirementEvidence(w.dir, "SA-1", taskId, result.evidence.reference);
   await w.ok({ operation: "complete", task_id: taskId, payload: { feature_id: "SA-1", task_id: taskId, result: "PASSED",
-    source: "conductor", reference: result.evidence.reference, summary: "Verified " + taskId } });
+    source: "delivery-pipeline", reference: result.evidence.reference, summary: "Verified " + taskId } });
   const done = await checkpointVerifiedTask({ task: { featureId: "SA-1", taskId, designRef: w.designRef },
     evidenceRef: result.evidence.reference, featureBaseRef: w.baseline, branch: "feature/own", defaultBranch: "main",
     protectedBranches: [], authorizationMode: "manual" }, { directory: w.dir }, { authorize: async () => true });

@@ -1,3 +1,4 @@
+import { requireFeaturePass, requireRecordedPass, TASK_ISSUER } from '../../lib/verification/recorded-pass.mjs';
 // Verification-only final feature gate. Pi retains selection, design and correction decisions.
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -9,10 +10,10 @@ import {
   memoizePreconditions,
   preconditionCacheStats,
 } from '../../lib/verification/precondition-cache.mjs';
+import { authenticateTaskEvidence } from '../../lib/verification/task-evidence.mjs';
 import { reviewEvidence } from '../../lib/verification/review-evidence.mjs';
 import {
   digest,
-  readEvidence,
   retainFeatureEvidence,
   readFeatureEvidence,
 } from '../../lib/evidence/store.mjs';
@@ -108,8 +109,10 @@ export async function featurePreconditions(repository, args, options = {}, memo)
   const reviewTasks = structuredClone(tasks);
   for (const checkpoint of checkpoints) {
     const task = reviewTasks[checkpoint.taskId];
+    const binding = { featureId: feature.id, taskId: task.id, designRef: feature.design_ref };
+    const receipt = await authenticateTaskEvidence(repository, checkpoint.evidenceRef, binding);
+    requireRecordedPass(feature, binding, checkpoint.evidenceRef, receipt);
     if (!task.delivery?.context?.obligations?.some(o => o.id.startsWith('check-') && o.status === 'open')) continue;
-    const receipt = await readEvidence(repository, checkpoint.evidenceRef);
     if (receipt.producer !== 'pi.command-receipts/v2') continue;
     const { runner, review } = receipt.result.conductor;
     const resolved = new Set(reviewEvidence(receipt, runner, receipt.reviewSnapshot).checks
@@ -161,7 +164,22 @@ async function requirementTraceability(repository, featureId, options) {
   }));
 }
 
+// Pin policy before any command runs. The public receipt stays unchanged.
+function intent(record, review) {
+  return { attempt_id: record.attemptId, binding: record.binding, policy: {
+    issuer: TASK_ISSUER, schema: record.result.schema,
+    checks: record.plan.checks.map(check => check.name), review,
+  } };
+}
+
 function handoff(record, reference) {
+  if (record.result.status === 'PASSED') {
+    const review = record.review;
+    requireValue(review?.schema === 'review.result/v1' && review.status === 'APPROVED' &&
+      review.reason === 'REVIEW_COMPLETED' && review.review_id &&
+      review.baseRef === record.binding.baseline && review.headRef === record.binding.head,
+    'Matching independent feature review required');
+  }
   return { ...record.result, attempt_id: record.attemptId, binding: record.binding, reference,
     checks: record.checks, review: record.review ?? null, message: record.result.message ?? '' };
 }
@@ -232,7 +250,7 @@ export async function validateFeature(args, context = {}, options = {}) {
       before: pre.before, after: pre.before, checkpoints: pre.checkpoints, checks: [], review: null,
       result: result('BLOCKED', { message: 'INTERRUPTED_OR_RUNNING' }) };
     startedReference = await retainFeatureEvidence(repository, record);
-    await lifecycle(repository, 'validation-start', args.featureId, { attempt_id: record.attemptId, binding }, options);
+    await lifecycle(repository, 'validation-start', args.featureId, intent(record, true), options);
     started = true;
     await options.interrupt?.('beforeChecks');
     const unchanged = async ({ fresh = false } = {}) => {
@@ -359,7 +377,7 @@ export async function runFeatureChecks(args, context = {}, options = {}) {
       before: pre.before, after: pre.before, checks: [], review: null,
       result: checksResult('BLOCKED', { message: 'INTERRUPTED_OR_RUNNING' }) };
     if (recording) {
-      await lifecycle(repository, 'validation-start', args.featureId, { attempt_id: record.attemptId, binding }, options);
+      await lifecycle(repository, 'validation-start', args.featureId, intent(record, false), options);
       started = true;
     }
     await options.interrupt?.('beforeChecks');
@@ -462,6 +480,10 @@ export async function inspectFeatureValidation(args, context = {}, options = {})
         const args = { featureId: b.feature_id, designRef: b.design_ref, branch: b.branch, featureBaseRef: b.baseline, headRef: b.head, resumeEvidenceRef: reference };
         const pre = await featurePreconditions(repository, args, options);
         requireValue(pre.feature.validation?.current === record.attemptId, 'Validation superseded');
+        const finished = pre.feature.validation.history.find(event => event.event === 'finished' &&
+          event.attempt_id === record.attemptId && event.result.reference === reference);
+        requireValue(finished, 'Current validation receipt mismatch');
+        requireFeaturePass(pre.feature, finished, record);
         if (checksOnly) {
           requireValue(record.result.status === 'PASSED' && b.task_revision === pre.feature.task_revision &&
             ['checked', 'accepted'].includes(pre.feature.validation.status), 'Checks-only result is not the current passed result');

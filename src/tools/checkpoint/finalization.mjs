@@ -1,3 +1,4 @@
+import { requireRecordedPass, TASK_ISSUER } from '../../lib/verification/recorded-pass.mjs';
 // Conductor's post-review Git commit command. It consumes an immutable successful
 // receipt; never applies source changes or reruns implementation/review.
 import { authenticateTaskEvidence } from "../../lib/verification/task-evidence.mjs";
@@ -74,6 +75,7 @@ export async function commitVerifiedTask(args, context = {}, options = {}) {
         record.args.requirements.includes(issueDesignRequirements(task)),
       "Issue design changed after review; previous evidence cannot finalize this design",
     );
+    requireRecordedPass(feature, args.task, args.evidenceRef, record, { completed: task.status === "completed" });
     if (task.status === "in_progress") {
       const current = await snapshot(repository);
       requireValue(
@@ -96,7 +98,7 @@ export async function commitVerifiedTask(args, context = {}, options = {}) {
             feature_id: args.task.featureId,
             task_id: args.task.taskId,
             result: "PASSED",
-            source: "conductor",
+            source: TASK_ISSUER,
             reference: args.evidenceRef,
             summary:
               "Requested checks and independent review passed; automatic verified checkpoint follows",

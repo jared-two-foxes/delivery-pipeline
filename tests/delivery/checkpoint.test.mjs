@@ -107,7 +107,7 @@ async function fixture(t, { withFeature = true } = {}) {
     // The pipeline's own completion is separate from checkpointing; do it as Scaffold would record it.
     if (complete) {
       await recordTaskRequirementEvidence(dir, "F4", id, result.evidence.reference);
-      await ledger.call("complete", { feature_id: "F4", task_id: id, result: "PASSED", source: "conductor",
+      await ledger.call("complete", { feature_id: "F4", task_id: id, result: "PASSED", source: "delivery-pipeline",
         reference: result.evidence.reference, summary: "Checks and review passed" }, id);
     }
     return {
@@ -262,7 +262,7 @@ test("completed task, matching Scaffold evidence and ignored bookkeeping are man
   // The task is still in progress: Scaffold has not recorded its completion.
   assert.equal((await f.checkpoint(args)).ok, false);
   await recordTaskRequirementEvidence(f.dir, "F4", "one", args.evidenceRef);
-  await f.ledger.call("complete", { feature_id: "F4", task_id: "one", result: "PASSED", source: "conductor",
+  await f.ledger.call("complete", { feature_id: "F4", task_id: "one", result: "PASSED", source: "delivery-pipeline",
     reference: args.evidenceRef, summary: "Checks and review passed" }, "one");
   // Completion cites exactly this receipt; a different one is refused (and Scaffold would refuse to record it).
   assert.equal((await f.checkpoint({ ...args, evidenceRef: "sha256:" + "0".repeat(64) })).ok, false);
