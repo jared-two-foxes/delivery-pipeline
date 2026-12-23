@@ -110,3 +110,107 @@ inspection. The existing task and recovery tools retain detailed retry and
 amendment policy. A host must surface real questions and supply approved
 answers. The engine cannot infer missing product requirements from a failed
 check or convert a question into approval.
+
+## Execution contract
+
+[Delivery types](../src/lib/delivery/contract.mjs) distinguish the action proposed
+by inspection, the outcome of a bounded run, and an authenticated delivery result.
+Selection stays internal to inspection. Only successful verification can turn
+`verify-result` into a `complete` progress action carrying `delivery.result/v1`.
+
+Pi's `/implement-next` dispatches only `implement-issue`. Each invocation returns
+an `ExecutionOutcome` with the issue IDs confirmed checkpointed during this run.
+
+| Kind | Host responsibility |
+| --- | --- |
+| limit | Report the requested session bound was reached. |
+| handoff | Surface the next action for a different handler, including validation or recovery. |
+| blocked | Show the engine's reason and optional issue ID. |
+| interrupted | Surface the human question or approval request, cancellation, or incomplete task and its next action. |
+| failed | Report the inspect, execute or reconcile stage and error message. |
+
+A session may return `{ cancelled: true }`. An optional abort signal is checked
+between operations. The host owns stopping any in-flight child. On resumption,
+inspect Scaffold again. Outcomes are ephemeral and confer no retry, approval
+or publication authority. The CLI, MCP and worker wire formats are unchanged.
+
+## Dispatching actions
+
+Use `runDelivery(cwd, featureId, { handlers, max, signal, question })` from
+`src/delivery.mjs` to run a bounded sequence. The default limit is one handler
+invocation. Each host registers only the work it supports.
+
+```js
+const outcome = await runDelivery(cwd, featureId, {
+  max: 3,
+  handlers: {
+    'implement-issue': ({ task, signal }) => startSession(task, signal),
+    checkpoint: ({ task }) => recordCheckpoint(task),
+    'validate-feature': ({ featureId }) => runChecks(featureId),
+  },
+});
+```
+
+Handlers receive the feature ID, proposed action, optional task identity and
+abort signal. They may also handle `prepare-design`, `resume-issue`,
+`recover-attempt` and `recover-validation`. Each handler must enforce its own
+authorization and persist its work through the existing tools. It may report
+cancellation or throw on failure. The engine re-inspects Scaffold after each
+successful invocation. A handler's return value cannot establish completion.
+
+The dispatcher stops for human decisions, blocks, unsupported actions and
+the action limit. An unfinished issue can progress only to another registered
+step for that same issue. Feature identity, branch and baseline must remain
+stable. Only preparation may change the design reference. Repeating an action
+for the same issue within a run yields a `stalled` interruption, preventing
+implicit retries. Preparation distinguishes missing and unfinished designs.
+
+When inspection selects `verify-result`, the public runner verifies evidence
+against the inspected state, even at the action limit. This read consumes no
+handler slot. Only this path returns a `complete` outcome. Pi's narrower
+implementation command hands verification back to the host.
+
+## Host adapters
+
+The dispatcher and single-step adapters share `decideStep`. A host supplies
+only the capabilities it owns. Authorization, validation and retained evidence
+remain in the existing delivery tools.
+
+| Host | Entry point | Execution boundary |
+| --- | --- | --- |
+| Pi command | `runImplementation(cwd, { featureId, max, runTask, signal })` | The engine discovers a sole feature when the ID is omitted. Pi starts one fresh session per selected issue. |
+| CLI and MCP | `delivery_next` via `deliveryProgress` | Read one decision and verify any completion candidate. The caller invokes native tools separately. |
+| Daemon worker | `workerStep` followed by `verifyDelivery` | The worker runs the requested skill in its own process. Revision feedback and outstanding decisions take precedence over a retained pass. |
+| Embedded host | `runDelivery` | Explicit handlers execute in the bounded loop. |
+
+Single-step calls supply no action handlers. The CLI and MCP expose the same
+compact progress response. The worker defers authentication until its separate
+verification stage, so a request to verify is never itself proof of success.
+
+## Recovery and resumption
+
+Call `runDelivery` again against the same checkout and feature. The engine
+reconstructs the next step from Scaffold each time. It never stores a second
+cursor or resets the consumed attempt count.
+
+| Retained state | Handler input or stop |
+| --- | --- |
+| Open invocation | `recover-attempt` receives the in-flight reservation. Inspect it before doing any work. |
+| Passed attempt or missing checkpoint | The recovery or checkpoint handler receives the passing receipt for finalization. |
+| Suspended issue | The resume handler receives the suspension reference. After restoration the current handoff supersedes the old attempt. |
+| Interrupted validation | The recovery handler receives the current validation attempt ID. |
+| Design correction required | Stop with reason `design`. Reconcile the design through native tools. |
+| Blocked attempt | A registered continuation handler requires `retryFrom` matching the current journal head or, for older records, the latest receipt. |
+
+A missing or stale retry reference yields an interruption with reason `retry`.
+Inspect the returned `recovery.reference` and diagnose the failure before
+supplying it on a subsequent run. The dispatcher consumes that choice once
+per invocation. Native tools still authenticate receipts, check the workspace,
+and enforce approvals and retry limits. Without a registered handler, the host
+gets the ordinary handoff. Read-only inspection never retries work.
+
+A handler can return `{ question: 'Which tenant should be used?' }`. After
+reconciliation the run stops with the question and any confirmed checkpoints.
+The host retains and surfaces the question. Pass it as `question` while pending,
+record the answer through the existing operator decision mechanism, then
+resume without the pending question. Clearing a question grants no approval.

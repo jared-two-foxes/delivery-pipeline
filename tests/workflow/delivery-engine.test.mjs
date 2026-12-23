@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { deliveryState, nextAction } from '../../src/lib/delivery/engine.mjs';
-import { inspectDelivery, lastCheckpoint, verifyDelivery, workerStep } from '../../src/delivery.mjs';
+import { deliveryProgress, inspectDelivery, runDelivery, runImplementation, lastCheckpoint, verifyDelivery, workerStep } from '../../src/delivery.mjs';
 import { createMcpCaller } from '../../src/lib/host/mcp.mjs';
 import { createValidator, deliveryTools } from '../../src/registry.mjs';
 import { fixture, integration } from '../helpers/feature-fixture.mjs';
@@ -60,6 +60,9 @@ test('one real feature progresses from selection through authenticated result an
   assert.equal((await workerStep(f.dir, scope)).stage, 'prepare');
   await approveGraph(f.call);
   assert.equal((await inspectDelivery(f.dir, 'F5')).action.kind, 'await-approval');
+  const paused = await runImplementation(f.dir, { featureId: 'F5', runTask: assert.fail });
+  assert.equal(paused.reason, 'human');
+  assert.equal((await workerStep(f.dir, scope)).stage, 'prepare');
   const approval = await approveFeatureDirection({ featureId: 'F5' }, { directory: f.dir }, { confirm: async () => true });
   assert.ok(approval.ok);
   await f.prepare();
@@ -71,12 +74,20 @@ test('one real feature progresses from selection through authenticated result an
   const wire = JSON.parse(execFileSync(process.execPath, [cli, 'call', 'delivery_next', '--stdin'],
     { cwd: f.dir, input: JSON.stringify({ featureId: 'F5' }) }));
   assert.deepEqual(wire.details.action, first.action);
+  const readOnly = await deliveryProgress(f.dir, 'F5', { handlers: { 'implement-issue': assert.fail } });
+  assert.deepEqual(readOnly.action, first.action);
   const call = createMcpCaller(deliveryTools(), { cwd: f.dir, validate: createValidator() });
   const mcp = await call('delivery_next', { featureId: 'F5' });
   assert.deepEqual(JSON.parse(mcp.content[0].text), wire.details);
   assert.equal((await workerStep(f.dir, scope)).stage, 'execute');
   await assert.rejects(workerStep(f.dir, { ...scope, baseline: '0'.repeat(40) }), /different branch or baseline/);
-  await f.finish('one');
+  const pi = await runImplementation(f.dir, {
+    runTask: async task => {
+      assert.equal(task.taskId, first.action.taskId);
+      await f.finish(task.taskId);
+    },
+  });
+  assert.deepEqual(pi, { kind: 'limit', completed: ['one'] });
   await f.prepare();
   assert.equal((await inspect()).action.kind, 'validate-feature');
   const beforeChecks = (await inspect()).state;
@@ -89,6 +100,10 @@ test('one real feature progresses from selection through authenticated result an
   const progress = await tool.execute({ featureId: 'F5' }, { cwd: f.dir });
   assert.equal(progress.details.action?.kind, 'complete', JSON.stringify(progress.details));
   assert.equal(progress.details.action.result.evidence, checked.evidenceRef);
+  const handoff = await runImplementation(f.dir, { featureId: 'F5', runTask: assert.fail });
+  assert.equal(handoff.action.kind, 'verify-result');
+  const completed = await call('delivery_next', { featureId: 'F5' });
+  assert.deepEqual(JSON.parse(completed.content[0].text), progress.details);
   await assert.rejects(verifyDelivery(f.dir, { ...scope, branch: 'other' }), /current passing/);
   f.g('commit', '--allow-empty', '-qm', 'unvalidated change');
   await assert.rejects(verifyDelivery(f.dir, scope), /current passing/);
@@ -105,6 +120,20 @@ test('checkpoint diagnostics survive an interrupted second checkpoint', integrat
   assert.equal(await lastCheckpoint(f.dir, {
     ticket: 'F5', branch: 'feature/test', baseline: f.base,
   }), first);
+  const paused = await runDelivery(f.dir, 'F5', { handlers: {
+    checkpoint: async ({ recovery, task }) => {
+      assert.equal(task.taskId, 'parent');
+      assert.equal(recovery.kind, 'checkpoint');
+      assert.equal(recovery.reference, (await f.call('list')).feature.tasks.parent.attempts.at(-1).receipt);
+      return { question: 'Confirm checkpoint?' };
+    },
+  } });
+  assert.equal(paused.reason, 'human', JSON.stringify(paused));
+  const pending = await runDelivery(f.dir, 'F5', {
+    question: paused.action.question, handlers: { checkpoint: assert.fail },
+  });
+  assert.deepEqual(pending, paused);
+  assert.equal((await inspectDelivery(f.dir, 'F5')).action.kind, 'checkpoint');
 });
 
 test('verification rejects late branch, worktree and index changes', integration, async t => {
@@ -119,4 +148,39 @@ test('verification rejects late branch, worktree and index changes', integration
   f.g('checkout', '-q', 'feature/test');
   await assert.rejects(verify(() => writeFile(join(f.dir, 'late.txt'), 'edit')), /changed during verification/);
   await assert.rejects(verify(() => f.g('add', 'late.txt')), /changed during verification/);
+});
+
+test('runDelivery follows persisted actions through authenticated completion', integration, async t => {
+  const f = await fixture(t);
+  const calls = [];
+  const result = await runDelivery(f.dir, 'F5', { max: 4, handlers: {
+    'prepare-design': async () => {
+      calls.push('prepare');
+      await f.add('one', [], 'F5');
+      await approveGraph(f.call);
+      await approveFeatureDirection({ featureId: 'F5' }, { directory: f.dir }, { confirm: async () => true });
+    },
+    'implement-issue': async ({ task }) => {
+      calls.push(task.taskId);
+      await f.finish(task.taskId, task.taskId === 'F5');
+    },
+    'validate-feature': async () => {
+      calls.push('checks');
+      await f.checks();
+    },
+    'verify-result': assert.fail,
+  } });
+  assert.equal(result.kind, 'complete', JSON.stringify(result));
+  assert.equal(result.result.head, f.g('rev-parse', 'HEAD'));
+  assert.deepEqual(calls, ['prepare', 'one', 'F5', 'checks']);
+  assert.deepEqual(result.completed, ['one', 'F5']);
+});
+
+test('Pi cancellation precedes discovery and explicit feature inspection', async () => {
+  for (const featureId of [undefined, 'F5']) {
+    const result = await runImplementation('/missing-checkout', {
+      featureId, signal: AbortSignal.abort(), runTask: assert.fail,
+    });
+    assert.deepEqual(result, { kind: 'interrupted', reason: 'cancelled', completed: [] });
+  }
 });

@@ -1,13 +1,15 @@
-// Public, read-only delivery API. Consumers need no ledger or receipt parsers.
+import { decideStep, dispatchDelivery, implementNext } from './lib/delivery/loop.mjs';
+// Public delivery API. Consumers need no ledger or receipt parsers.
 import { isDeepStrictEqual as equal } from 'node:util';
 import { deliveryState, nextAction } from './lib/delivery/engine.mjs';
+import { withInflightAttempt } from './lib/delivery/recovery.mjs';
 import { verifyWorkspace } from './lib/delivery/workspace.mjs';
 import { requireFeaturePass } from './lib/verification/recorded-pass.mjs';
-import { readFeatureEvidence } from './lib/evidence/store.mjs';
+import { readEvidence, readFeatureEvidence } from './lib/evidence/store.mjs';
 import { retainedDecisions } from './lib/evidence/operator-decisions.mjs';
 import { git } from './lib/git/tree.mjs';
 import { featurePreconditions } from './tools/feature-validation/feature.mjs';
-import { scaffoldFeatureOrNull, scaffoldTasks } from './tools/scaffold/adapter.mjs';
+import { scaffoldFeatureOrNull, scaffoldFeatures, scaffoldTasks } from './tools/scaffold/adapter.mjs';
 
 const requireValue = (ok, message) => { if (!ok) throw new Error(message); };
 const root = cwd => git(cwd, ['rev-parse', '--show-toplevel']);
@@ -19,6 +21,11 @@ export async function inspectDelivery(cwd, featureId, { signal, question } = {})
   const repository = root(cwd);
   const feature = await scaffoldFeatureOrNull(repository, featureId);
   let state = feature && deliveryState(feature);
+  if (state?.issues.some(issue => issue.inflight)) {
+    state = await withInflightAttempt(state, reference => readEvidence(repository, reference, { featureId }));
+    requireValue(equal(feature, await scaffoldFeatureOrNull(repository, featureId)),
+      'Delivery state changed during recovery inspection. Inspect again.');
+  }
   let action = nextAction(state, { question });
   if (action.kind === 'select-issue') {
     const selected = await scaffoldTasks({ operation: 'select', feature_id: featureId },
@@ -26,13 +33,17 @@ export async function inspectDelivery(cwd, featureId, { signal, question } = {})
     requireValue(selected.ok, selected.message);
     requireValue(equal(feature, await scaffoldFeatureOrNull(repository, featureId)),
       'Delivery state changed during selection. Inspect again.');
-    state = deliveryState(feature, selected.data.context?.issue.id ?? null);
+    state = { ...state, selectedId: selected.data.context?.issue.id ?? null };
     action = nextAction(state);
+    if (action.kind === 'select-issue') throw new Error('Issue selection did not yield a decision');
   }
   signal?.throwIfAborted();
   return { schema: 'delivery.progress/v1', featureId, state, action };
 }
 
+/**
+ * @returns {Promise<import('./lib/delivery/contract.mjs').DeliveryResult>}
+ */
 export async function verifyDelivery(cwd, { ticket, branch, baseline }, expectedState) {
   const repository = root(cwd);
   const head = git(repository, ['rev-parse', 'HEAD']);
@@ -56,27 +67,47 @@ export async function verifyDelivery(cwd, { ticket, branch, baseline }, expected
     });
     requireValue(equal(feature, pre.feature) && pre.before.tree === record.binding.tree &&
       equal(feature, await scaffoldFeatureOrNull(repository, ticket)), 'Delivery changed during verification');
+    /** @type {import('./lib/delivery/contract.mjs').DeliveryResult} */
     const result = { schema: 'delivery.result/v1', ticket, branch, baseline, head, status: feature.validation.status,
       evidence, checks: record.checks.map(check => ({ name: check.name, exitCode: check.exit_code })) };
     return { before: pre.before, result };
   });
 }
 
-// Expose only the identity and one decision to interactive hosts.
+// Hosts that run sessions outside this process receive a single decision.
+// No caller-supplied handlers may run through a read-only adapter.
+async function hostStep(cwd, featureId, { signal, question } = {}, verify = undefined) {
+  const snapshot = await inspectDelivery(cwd, featureId, { signal, question });
+  const outcome = await decideStep(snapshot, { verify, signal });
+  if (outcome.kind === 'complete')
+    return { ...snapshot, action: { kind: 'complete', result: outcome.result } };
+  if (!('action' in outcome)) throw new Error('Unexpected delivery stop: ' + outcome.kind);
+  return { ...snapshot, action: outcome.action };
+}
+
 export async function deliveryProgress(cwd, featureId, options = {}) {
-  const { schema, state, action } = await inspectDelivery(cwd, featureId, options);
-  const progress = { schema, featureId, instanceId: state?.instanceId,
+  const { schema, state, action } = await hostStep(cwd, featureId, options, verifier(cwd, featureId));
+  return { schema, featureId, instanceId: state?.instanceId,
     designRef: state?.designRef, revision: state?.revision, action };
-  if (action.kind === 'verify-result') {
-    const result = await verifyDelivery(cwd, { ticket: featureId, branch: state.branch, baseline: state.baseline }, state);
-    options.signal?.throwIfAborted();
-    progress.action = { kind: 'complete', result };
+}
+
+// Pi owns fresh sessions. Feature discovery and ledger reads stay in delivery.
+export async function runImplementation(cwd, { featureId, max = 1, runTask, signal }) {
+  if (signal?.aborted) return { kind: 'interrupted', reason: 'cancelled', completed: [] };
+  if (featureId === undefined) {
+    const features = await scaffoldFeatures(root(cwd));
+    const ids = features.map(f => f.id ?? f.feature_id).filter(Boolean);
+    requireValue(ids.length === 1, ids.length
+      ? 'Several features are open (' + ids.join(', ') + '), pass the feature id'
+      : 'No open Scaffold feature');
+    featureId = ids[0];
   }
-  return progress;
+  return implementNext({ inspect: () => inspectDelivery(cwd, featureId, { signal }), max, runTask, signal });
 }
 
 export async function workerStep(cwd, scope, { revision = false } = {}) {
-  const { state, action } = await inspectDelivery(cwd, scope.ticket);
+  // The worker must process revisions before it asks for final verification.
+  const { state, action } = await hostStep(cwd, scope.ticket);
   const head = git(cwd, ['rev-parse', 'HEAD']);
   if (!state) requireValue(head === scope.baseline, 'Existing commits have no compatible Scaffold feature');
   else requireValue(state.branch === scope.branch && state.baseline === scope.baseline,
@@ -98,4 +129,17 @@ export async function lastCheckpoint(cwd, scope) {
 
 export async function acknowledgedDecisions(cwd, scope, references) {
   return retainedDecisions(cwd, await scaffoldFeatureOrNull(cwd, scope.ticket), scope, references);
+}
+
+function verifier(cwd, ticket) {
+  return state => verifyDelivery(cwd, { ticket, branch: state.branch, baseline: state.baseline }, state);
+}
+
+// Only explicit host handlers can perform work. Verification stays engine-owned.
+export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question, retryFrom } = {}) {
+  return dispatchDelivery({
+    handlers, max, signal, retryFrom,
+    inspect: () => inspectDelivery(cwd, featureId, { signal, question }),
+    verify: verifier(cwd, featureId),
+  });
 }

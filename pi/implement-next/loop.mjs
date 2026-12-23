@@ -30,16 +30,22 @@ export function taskPrompt({ featureId, taskId, designRef }) {
   ].join("\n");
 }
 
+/** @param {import('../../src/lib/delivery/contract.mjs').ExecutionOutcome} result */
 export function describe(result) {
   const done = result.completed.length ? `Completed: ${result.completed.join(", ")}. ` : "";
-  switch (result.stopped) {
-    case "max-reached":
-      return done + "Stopped at the requested limit.";
-    case "next-action":
-      return done + "Next delivery action: " + result.action.kind + (result.action.reason ? " (" + result.action.reason + ")" : "") + ". Continue with /skill:feature-delivery.";
-    default:
-      return done + `Issue ${result.task.taskId} ended ${result.status}, not completed. ` +
-        "Inspect it with scaffold_tasks `issue` / inspect_issue_attempt in this session " +
-        "or resume with /skill:feature-delivery.";
+  switch (result.kind) {
+    case "complete": return done + "Delivery verified.";
+    case "limit": return done + "Stopped at the requested limit.";
+    case "failed": return done + `Delivery failed during ${result.stage}. ${result.message}`;
+    case "blocked": return done + `Delivery blocked (${result.action.reason}).`;
+    case "handoff": return done + `Next delivery action: ${result.action.kind}. Continue with /skill:feature-delivery.`;
+    case "interrupted":
+      if (result.reason === "retry" || result.reason === "design")
+        return done + `Issue ${result.task.taskId} requires ${result.reason} review. Inspect ${result.recovery.reference}.`;
+      if (result.reason === "stalled") return done + `Repeated action: ${result.action.kind}.`;
+      if (result.reason === "cancelled") return done + "Session cancelled.";
+      if (result.reason === "human") return done + (result.action.kind === "request-input"
+        ? result.action.question : "Waiting for design approval.");
+      return done + `Issue ${result.task.taskId} ended ${result.status}. Next action: ${result.action.kind}.`;
   }
 }
