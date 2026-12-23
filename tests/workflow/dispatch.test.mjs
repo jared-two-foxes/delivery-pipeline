@@ -1,3 +1,4 @@
+import { withInflightAttempt, recoveryFor } from '../../src/lib/delivery/recovery.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dispatchDelivery } from '../../src/lib/delivery/loop.mjs';
@@ -84,8 +85,8 @@ test('design changes cannot be bypassed by supplying a retry receipt', async () 
 
 test('recovery hands off the retained invocation, suspension or validation identity', async () => {
   for (const [kind, state, expected] of [
-    ['recover-attempt', active({ inflight: 'reservation' }),
-      { kind: 'inflight', reference: 'reservation', consumed: 3 }],
+    ['recover-attempt', active({ inflight: 'reservation', inflightAttempt: 4 }),
+      { kind: 'inflight', reference: 'reservation', consumed: 4 }],
     ['resume-issue', active({ suspended: true, suspensionRef: 'parked' }),
       { kind: 'suspension', reference: 'parked', consumed: 3 }],
     ['resume-issue', active({ handoff: 'restored', head: 'restored' }),
@@ -102,5 +103,21 @@ test('recovery hands off the retained invocation, suspension or validation ident
     assert.equal(outcome.reason, 'human');
     assert.equal(outcome.action.question, 'Continue?');
     assert.deepEqual(outcome.completed, kind === 'recover-validation' ? [] : ['a']);
+  }
+});
+
+test('first and later reservations report the retained start attempt and reject mismatched evidence', async () => {
+  for (const attempt of [1, 4]) {
+    const { state, action } = await inspectSequence(['recover-attempt', null,
+      active({ inflight: 'reservation', attempt: attempt === 1 ? undefined : 3 })])();
+    const start = { featureInstanceId: 'i', task: { featureId: 'f', taskId: 'a', designRef: 'd' },
+      result: { stage: 'STARTED' }, attempt };
+    const projected = await withInflightAttempt(state, async ref => {
+      assert.equal(ref, 'reservation');
+      return start;
+    });
+    assert.equal(recoveryFor(projected, action).consumed, attempt);
+    for (const patch of [{ featureInstanceId: 'old' }, { result: { stage: 'DONE' } }, { attempt: 0 }])
+      await assert.rejects(withInflightAttempt(state, async () => ({ ...start, ...patch })), /Invalid in-flight/);
   }
 });

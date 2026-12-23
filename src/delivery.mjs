@@ -2,9 +2,10 @@ import { decideStep, dispatchDelivery, implementNext } from './lib/delivery/loop
 // Public delivery API. Consumers need no ledger or receipt parsers.
 import { isDeepStrictEqual as equal } from 'node:util';
 import { deliveryState, nextAction } from './lib/delivery/engine.mjs';
+import { withInflightAttempt } from './lib/delivery/recovery.mjs';
 import { verifyWorkspace } from './lib/delivery/workspace.mjs';
 import { requireFeaturePass } from './lib/verification/recorded-pass.mjs';
-import { readFeatureEvidence } from './lib/evidence/store.mjs';
+import { readEvidence, readFeatureEvidence } from './lib/evidence/store.mjs';
 import { retainedDecisions } from './lib/evidence/operator-decisions.mjs';
 import { git } from './lib/git/tree.mjs';
 import { featurePreconditions } from './tools/feature-validation/feature.mjs';
@@ -20,6 +21,11 @@ export async function inspectDelivery(cwd, featureId, { signal, question } = {})
   const repository = root(cwd);
   const feature = await scaffoldFeatureOrNull(repository, featureId);
   let state = feature && deliveryState(feature);
+  if (state?.issues.some(issue => issue.inflight)) {
+    state = await withInflightAttempt(state, reference => readEvidence(repository, reference, { featureId }));
+    requireValue(equal(feature, await scaffoldFeatureOrNull(repository, featureId)),
+      'Delivery state changed during recovery inspection. Inspect again.');
+  }
   let action = nextAction(state, { question });
   if (action.kind === 'select-issue') {
     const selected = await scaffoldTasks({ operation: 'select', feature_id: featureId },
@@ -27,7 +33,7 @@ export async function inspectDelivery(cwd, featureId, { signal, question } = {})
     requireValue(selected.ok, selected.message);
     requireValue(equal(feature, await scaffoldFeatureOrNull(repository, featureId)),
       'Delivery state changed during selection. Inspect again.');
-    state = deliveryState(feature, selected.data.context?.issue.id ?? null);
+    state = { ...state, selectedId: selected.data.context?.issue.id ?? null };
     action = nextAction(state);
     if (action.kind === 'select-issue') throw new Error('Issue selection did not yield a decision');
   }
@@ -87,7 +93,7 @@ export async function deliveryProgress(cwd, featureId, options = {}) {
 
 // Pi owns fresh sessions. Feature discovery and ledger reads stay in delivery.
 export async function runImplementation(cwd, { featureId, max = 1, runTask, signal }) {
-  signal?.throwIfAborted();
+  if (signal?.aborted) return { kind: 'interrupted', reason: 'cancelled', completed: [] };
   if (featureId === undefined) {
     const features = await scaffoldFeatures(root(cwd));
     const ids = features.map(f => f.id ?? f.feature_id).filter(Boolean);

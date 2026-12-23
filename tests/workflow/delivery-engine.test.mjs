@@ -175,3 +175,12 @@ test('runDelivery follows persisted actions through authenticated completion', i
   assert.deepEqual(calls, ['prepare', 'one', 'F5', 'checks']);
   assert.deepEqual(result.completed, ['one', 'F5']);
 });
+
+test('Pi cancellation precedes discovery and explicit feature inspection', async () => {
+  for (const featureId of [undefined, 'F5']) {
+    const result = await runImplementation('/missing-checkout', {
+      featureId, signal: AbortSignal.abort(), runTask: assert.fail,
+    });
+    assert.deepEqual(result, { kind: 'interrupted', reason: 'cancelled', completed: [] });
+  }
+});
