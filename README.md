@@ -1,14 +1,19 @@
 # delivery-pipeline
 
-A feature delivery pipeline for coding agents. An LLM orchestrator researches a ticket, gets **one** direction
-approval, then delivers each issue through tools that apply exact operations, run checks, get an independent
+A feature delivery pipeline for coding agents. The Delivery Engine coordinates agent sessions after **one** direction
+approval. Each issue goes through tools that apply exact operations, run checks, get an independent
 review and make verified Git checkpoints. [Scaffold](https://github.com/jared-two-foxes/scaffold) keeps the
 task graph and an append-only ledger.
 
 The [Delivery Engine](docs/delivery-engine.md) derives the next action from
 existing state. Use `delivery_next` in MCP or run
 `echo '{"featureId":"SA-733"}' | delivery call delivery_next --stdin`.
-Inspection never starts an issue or grants publication approval.
+Inspection never starts an issue or grants publication approval. Add
+`"includeSession":true` to request the instructions for one eligible session.
+
+In Pi, run `/deliver SA-733` to dispatch up to 20 actions, including recovery
+and final checks. Use `--max=N` to change the limit or `--all` to remove it.
+Use `/implement-next SA-733` for a single eligible implementation issue.
 
 It runs across hosts from one set of tool definitions:
 

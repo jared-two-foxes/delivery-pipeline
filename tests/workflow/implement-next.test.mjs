@@ -105,3 +105,13 @@ test('a question raised during implementation survives reconciliation', async ()
   assert.equal(result.reason, 'human');
   assert.match(describe(result), /Which tenant/);
 });
+
+test('full delivery requires a feature and scopes retries to a single explicit receipt', () => {
+  const reference = 'sha256:' + 'a'.repeat(64);
+  assert.deepEqual(parseArgs('F', 'deliver'), { featureId: 'F', max: 20 });
+  assert.deepEqual(parseArgs('F --max=3 --retry-from=' + reference, 'deliver'),
+    { featureId: 'F', max: 3, retryFrom: reference });
+  assert.throws(() => parseArgs('--all', 'deliver'), /Usage/);
+  assert.throws(() => parseArgs('F --retry-from=anything', 'deliver'), /Usage/);
+  assert.throws(() => parseArgs('F --retry-from=' + reference), /Usage/);
+});

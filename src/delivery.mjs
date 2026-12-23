@@ -2,6 +2,9 @@ import { decideStep, dispatchDelivery, implementNext } from './lib/delivery/loop
 // Public delivery API. Consumers need no ledger or receipt parsers.
 import { isDeepStrictEqual as equal } from 'node:util';
 import { deliveryState, nextAction } from './lib/delivery/engine.mjs';
+import { authorizedFeatureChecks } from './tools/feature-validation/tools.mjs';
+import { finalizeVerifiedTask } from './tools/execution-recovery/checkpoint-recovery.mjs';
+import { previewSession, sessionHandlers } from './lib/delivery/sessions.mjs';
 import { withInflightAttempt } from './lib/delivery/recovery.mjs';
 import { verifyWorkspace } from './lib/delivery/workspace.mjs';
 import { requireFeaturePass } from './lib/verification/recorded-pass.mjs';
@@ -87,7 +90,8 @@ async function hostStep(cwd, featureId, { signal, question } = {}, verify = unde
 
 export async function deliveryProgress(cwd, featureId, options = {}) {
   const { schema, state, action } = await hostStep(cwd, featureId, options, verifier(cwd, featureId));
-  return { schema, featureId, instanceId: state?.instanceId,
+  const session = options.includeSession && previewSession({ featureId, state, action });
+  return { schema, featureId, ...(session ? { session } : {}), instanceId: state?.instanceId,
     designRef: state?.designRef, revision: state?.revision, action };
 }
 
@@ -136,10 +140,40 @@ function verifier(cwd, ticket) {
 }
 
 // Only explicit host handlers can perform work. Verification stays engine-owned.
-export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question, retryFrom } = {}) {
+export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question, retryFrom, scope } = {}) {
   return dispatchDelivery({
     handlers, max, signal, retryFrom,
-    inspect: () => inspectDelivery(cwd, featureId, { signal, question }),
+    inspect: async () => {
+      const snapshot = await inspectDelivery(cwd, featureId, { signal, question });
+      if (scope) requireValue(scope.ticket === featureId && snapshot.state?.branch === scope.branch &&
+        snapshot.state.baseline === scope.baseline &&
+        git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']) === scope.branch,
+      'Delivery checkout does not match the requested worker scope');
+      return snapshot;
+    },
     verify: verifier(cwd, featureId),
   });
+}
+
+// Shared adapter for Pi commands and worker subprocesses. A worker starts
+// with a prepared feature and must never initialize a replacement graph.
+export function runDeliverySessions(cwd, featureId, { startSession, scope, max = 20, signal, question, retryFrom, checks, branchPolicy }) {
+  requireValue(typeof startSession === 'function' && featureId, 'A feature ID and session host are required');
+  const handlers = sessionHandlers(startSession);
+  if (scope) delete handlers['prepare-design'];
+  // Only an embedding host can supply approved commands and protection policy.
+  // Always take identity and history from the inspected feature.
+  if (checks) handlers['validate-feature'] = async ({ binding }) => {
+    const outcome = await authorizedFeatureChecks({ ...checks, ...binding, featureId }, { cwd, signal });
+    requireValue(outcome.status === 'PASSED', outcome.message ?? 'Feature checks ' + outcome.status);
+  };
+  if (branchPolicy) handlers.checkpoint = async ({ binding, task, recovery }) => {
+    requireValue(recovery?.kind === 'checkpoint', 'A passing task receipt is required');
+    const outcome = await finalizeVerifiedTask({
+      task, evidenceRef: recovery.reference, branch: binding.branch, featureBaseRef: binding.featureBaseRef,
+      defaultBranch: branchPolicy.defaultBranch, protectedBranches: branchPolicy.protectedBranches,
+    }, { directory: cwd, abort: signal });
+    requireValue(outcome.ok, outcome.message ?? 'Checkpoint recovery failed');
+  };
+  return runDelivery(cwd, featureId, { handlers, scope, max, signal, question, retryFrom });
 }

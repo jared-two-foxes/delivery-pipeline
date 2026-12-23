@@ -27,9 +27,10 @@ for the same named tools. Stop on missing prerequisites or a failed review prefl
 
 This is the task-scoped implementation and recovery workflow. Accept an existing
 Scaffold `featureId` and `taskId` with persisted design, criteria and authorized
-feature direction. The feature-level orchestrator (`feature-delivery`)
-selects eligible issues, orders dependencies and owns the overall approval, graph
-decomposition and the final build/test checks. This skill does not create a feature,
+feature direction. The Delivery Engine selects work through Scaffold.
+For an Engine dispatch, handle only the assigned issue and action. Use the
+retained reference with the native recovery tools. Return control immediately
+after a checkpoint, interruption or decision request. This skill does not create a feature,
 approve direction, choose the next task or run the feature-wide final gate.
 
 A direct invocation is valid for one already selected, approved, eligible issue.

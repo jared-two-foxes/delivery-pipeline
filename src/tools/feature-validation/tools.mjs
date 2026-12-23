@@ -8,6 +8,13 @@ import { defineTool, toolResult, withFailureReporting } from "../../lib/host/too
 // immutable original baseline instead, so it is not given the validation base.
 const withoutValidationBase = ({ featureBaseRef: _validationBase, ...rest }) => rest;
 
+export function authorizedFeatureChecks(params, host) {
+  const context = { directory: host.cwd, abort: host.signal };
+  return runFeatureChecks(params, context, {
+    authorize: async () => featureAuthorized(withoutValidationBase(params), context),
+  });
+}
+
 /** Host-neutral tools. `Type` is a TypeBox-style schema builder supplied by the host adapter. */
 export function createFeatureValidationTools(Type) {
   return [
@@ -97,14 +104,7 @@ export function createFeatureValidationTools(Type) {
         checkTimeoutMs: Type.Optional(Type.Integer()),
       }),
       async execute(params, host) {
-        const result = await runFeatureChecks(
-          params,
-          { directory: host.cwd, abort: host.signal },
-          {
-            authorize: async () =>
-              featureAuthorized(withoutValidationBase(params), { directory: host.cwd, abort: host.signal }),
-          },
-        );
+        const result = await authorizedFeatureChecks(params, host);
         return toolResult(result, { isError: result.status === "BLOCKED" });
       },
     })),

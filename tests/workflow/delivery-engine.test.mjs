@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { deliveryState, nextAction } from '../../src/lib/delivery/engine.mjs';
-import { deliveryProgress, inspectDelivery, runDelivery, runImplementation, lastCheckpoint, verifyDelivery, workerStep } from '../../src/delivery.mjs';
+import { deliveryProgress, inspectDelivery, runDelivery, runDeliverySessions, runImplementation, lastCheckpoint, verifyDelivery, workerStep } from '../../src/delivery.mjs';
 import { createMcpCaller } from '../../src/lib/host/mcp.mjs';
 import { createValidator, deliveryTools } from '../../src/registry.mjs';
 import { fixture, integration } from '../helpers/feature-fixture.mjs';
@@ -79,6 +79,18 @@ test('one real feature progresses from selection through authenticated result an
   const call = createMcpCaller(deliveryTools(), { cwd: f.dir, validate: createValidator() });
   const mcp = await call('delivery_next', { featureId: 'F5' });
   assert.deepEqual(JSON.parse(mcp.content[0].text), wire.details);
+  const request = { featureId: 'F5', includeSession: true };
+  const cliPlan = JSON.parse(execFileSync(process.execPath, [cli, 'call', 'delivery_next', '--stdin'],
+    { cwd: f.dir, input: JSON.stringify(request) })).details;
+  const mcpPlan = JSON.parse((await call('delivery_next', request)).content[0].text);
+  assert.deepEqual(cliPlan, mcpPlan);
+  assert.equal(cliPlan.session.task.taskId, 'one');
+  assert.equal(cliPlan.session.skill, 'implement-task');
+  assert.equal(wire.details.session, undefined);
+  const mismatch = await runDeliverySessions(f.dir, 'F5', {
+    scope: { ...scope, branch: 'other' }, startSession: assert.fail,
+  });
+  assert.match(mismatch.message, /worker scope/);
   assert.equal((await workerStep(f.dir, scope)).stage, 'execute');
   await assert.rejects(workerStep(f.dir, { ...scope, baseline: '0'.repeat(40) }), /different branch or baseline/);
   const pi = await runImplementation(f.dir, {
@@ -183,4 +195,56 @@ test('Pi cancellation precedes discovery and explicit feature inspection', async
     });
     assert.deepEqual(result, { kind: 'interrupted', reason: 'cancelled', completed: [] });
   }
+});
+
+test('production sessions reach native checks and authenticated completion', integration, async t => {
+  const f = await fixture(t);
+  const { buildCommand, testCommand, testSuccessPattern } = f.args();
+  const calls = [];
+  const outcome = await runDeliverySessions(f.dir, 'F5', {
+    checks: { buildCommand, testCommand, testSuccessPattern },
+    startSession: async ({ skill, task, prompt }) => {
+      assert.ok(prompt.startsWith('/skill:' + skill + ' '));
+      calls.push(task?.taskId ?? skill);
+      if (skill === 'init-feature') {
+        await f.add('one', [], 'F5');
+        await approveGraph(f.call);
+        await approveFeatureDirection({ featureId: 'F5' }, { directory: f.dir }, { confirm: async () => true });
+      } else {
+        assert.equal(skill, 'implement-task');
+        await f.finish(task.taskId, task.taskId === 'F5');
+      }
+    },
+  });
+  assert.equal(outcome.kind, 'complete', JSON.stringify(outcome));
+  assert.equal(outcome.result.status, 'checked');
+  assert.equal(outcome.result.head, f.g('rev-parse', 'HEAD'));
+  assert.deepEqual(calls, ['init-feature', 'one', 'F5']);
+});
+
+test('Pi deliver uses replacement sessions and stops at a human boundary', integration, async t => {
+  const f = await fixture(t);
+  const { default: extension } = await import('../../pi/implement-next/index.ts');
+  const commands = new Map();
+  extension({ registerCommand: (name, command) => commands.set(name, command) });
+  const notifications = [], prompts = [];
+  const child = {
+    ui: { notify: (...args) => notifications.push(args) },
+    sendUserMessage: async prompt => {
+      prompts.push(prompt);
+      await f.add('one', [], 'F5');
+      await approveGraph(f.call);
+    },
+    waitForIdle: async () => {},
+  };
+  await commands.get('deliver').handler('F5', {
+    cwd: f.dir, ui: { notify: assert.fail },
+    newSession: async ({ withSession }) => {
+      await withSession(child);
+      return { cancelled: false };
+    },
+  });
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /^\/skill:init-feature /);
+  assert.deepEqual(notifications, [['Waiting for design approval.', 'warning']]);
 });
