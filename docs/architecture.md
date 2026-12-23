@@ -5,6 +5,10 @@ inferred, not traced. [`workflow-overview.md`](workflow-overview.md) describes
 the *process*; this file describes the *parts*, where state lives, and what guards what.
 [`src/lib/README.md`](../src/lib/README.md) describes library boundaries in more depth.
 
+The [Delivery Engine](delivery-engine.md) now owns progression. It supersedes
+the older allocation of selection and continuation decisions to individual
+hosts in this map. Scaffold still determines graph eligibility.
+
 ## 1. What the system is for
 
 Pi (an LLM agent) implements a feature in small tasks, unattended, on a feature branch.

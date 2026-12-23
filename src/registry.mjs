@@ -1,3 +1,4 @@
+import { createDeliveryProgressTool } from './tools/delivery/progress.mjs';
 import Ajv from "ajv";
 // Pi supplies its own typebox peer to extensions. Standalone tools use the pinned alias.
 import { Type } from "delivery-typebox";
@@ -12,6 +13,7 @@ import { createScaffoldTools } from "./tools/scaffold/tools.mjs";
 export function deliveryTools() {
   return [
     ...createScaffoldTools(Type),
+    createDeliveryProgressTool(Type),
     ...createExecuteAndReviewTools(Type),
     ...createCheckpointTools(Type),
     ...createFeatureValidationTools(Type),

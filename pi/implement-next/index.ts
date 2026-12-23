@@ -4,8 +4,10 @@
  * command handler (not a tool or skill), hence a command.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { invoke, scaffoldFeatures, scaffoldTasks } from "../../src/tools/scaffold/adapter.mjs";
-import { describe, implementNext, parseArgs, taskPrompt } from "./loop.mjs";
+import { invoke, scaffoldFeatures } from "../../src/tools/scaffold/adapter.mjs";
+import { implementNext } from "../../src/lib/delivery/loop.mjs";
+import { inspectDelivery } from "../../src/delivery.mjs";
+import { describe, parseArgs, taskPrompt } from "./loop.mjs";
 
 export default function (pi: ExtensionAPI) {
   pi.registerCommand("implement-next", {
@@ -18,23 +20,9 @@ export default function (pi: ExtensionAPI) {
         const cwd = ctx.cwd;
         const featureId = requested ?? await soleFeature(cwd);
 
-        const select = async (operation: "select" | "issue", taskId?: string) => {
-          const r = await scaffoldTasks({ operation, feature_id: featureId, ...(taskId ? { task_id: taskId } : {}) }, { directory: cwd });
-          if (!r.ok) throw new Error(r.message);
-          return r.data;
-        };
-
         const result = await implementNext({
           max,
-          selectNext: async () => {
-            const data = await select("select");
-            if (data.summary.phase !== "implement") {
-              throw new Error(`Feature is in the ${data.summary.phase} phase; finish preparation with /skill:init-feature`);
-            }
-            return data.context
-              ? { featureId, taskId: data.context.issue.id, designRef: data.summary.design_ref }
-              : null;
-          },
+          inspect: () => inspectDelivery(cwd, featureId),
           runTask: async (task: any) => {
             const r = await current.newSession({
               parentSession: current.sessionManager?.getSessionFile?.(),
@@ -47,7 +35,6 @@ export default function (pi: ExtensionAPI) {
             });
             if (r?.cancelled) throw new Error("New session was cancelled");
           },
-          statusOf: async (task: any) => (await select("issue", task.taskId)).context.issue.status,
         });
         current.ui.notify(describe(result), result.stopped === "not-completed" ? "warning" : "info");
       } catch (error) {

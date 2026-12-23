@@ -1,0 +1,92 @@
+import { approveGraph } from '../helpers/issue-plan.mjs';
+import { approveFeatureDirection } from '../../src/tools/scaffold/feature-authorization.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { deliveryState, nextAction } from '../../src/lib/delivery/engine.mjs';
+import { inspectDelivery, verifyDelivery, workerStep } from '../../src/delivery.mjs';
+import { createMcpCaller } from '../../src/lib/host/mcp.mjs';
+import { createValidator, deliveryTools } from '../../src/registry.mjs';
+import { fixture, integration } from '../helpers/feature-fixture.mjs';
+
+const feature = {
+  id: 'F', workflow: { phase: 'implement', instance_id: 'one' },
+  direction_scope: 'scope', direction: { scope_digest: 'scope' },
+  head: 'h', base: 'b', branch: 'topic', task_revision: 1, design_ref: 'd',
+};
+const decide = (task, patch = {}, selected = null) => nextAction(deliveryState({
+  ...feature, tasks: { T: { id: 'T', ...task } }, ...patch,
+}, selected));
+
+test('preparation, operator questions and approval precede issue execution', () => {
+  assert.equal(nextAction(null).kind, 'prepare-design');
+  assert.equal(nextAction(null, { question: 'which?' }).kind, 'request-input');
+  assert.equal(decide({}, { workflow: { phase: 'design' } }).kind, 'prepare-design');
+  assert.equal(decide({}, { direction: null }).kind, 'await-approval');
+  assert.equal(decide({ status: 'pending' }).kind, 'blocked');
+  assert.equal(decide({ status: 'pending' }, {}, 'T').kind, 'implement-issue');
+});
+
+test('classify interrupted work without retrying, skipping or inferring completion', () => {
+  const active = { status: 'in_progress' };
+  assert.equal(decide(active).kind, 'resume-issue');
+  assert.equal(decide({ ...active, delivery: { inflight: 'receipt' } }).kind, 'recover-attempt');
+  assert.equal(decide({ ...active, attempts: [{ status: 'PASSED' }] }).kind, 'recover-attempt');
+  assert.equal(decide({ status: 'completed' }).kind, 'checkpoint');
+  assert.equal(decide({ status: 'pending', suspension: { reference: 'r' } }).kind, 'resume-issue');
+  assert.equal(decide({ status: 'failed' }).reason, 'failed');
+  const done = { status: 'completed', checkpoint: { commit: 'h' } };
+  assert.equal(decide(done).kind, 'validate-feature');
+  assert.equal(decide(done, { validation: { status: 'validating' } }).kind, 'recover-validation');
+  const binding = { feature_id: 'F', head: 'h', baseline: 'b', branch: 'topic', task_revision: 1, design_ref: 'd' };
+  const validation = { status: 'checked', current: 'v', history: [
+    { event: 'finished', attempt_id: 'v', result: { status: 'PASSED', binding } },
+  ] };
+  assert.equal(decide(done, { validation }).kind, 'verify-result');
+  assert.equal(decide(done, { validation: { ...validation, status: 'accepted' } }).kind, 'accepted');
+  assert.equal(decide(done, { validation: { status: 'failed' } }).reason, 'validation-failed');
+  assert.equal(decide(done, { validation, task_revision: 2 }).kind, 'validate-feature');
+});
+
+test('one real feature progresses from selection through authenticated result and revision', integration, async t => {
+  const f = await fixture(t);
+  const scope = { ticket: 'F5', branch: 'feature/test', baseline: f.base };
+  await f.add('one', [], 'F5');
+  assert.equal((await workerStep(f.dir, scope)).stage, 'prepare');
+  await approveGraph(f.call);
+  assert.equal((await inspectDelivery(f.dir, 'F5')).action.kind, 'await-approval');
+  const approval = await approveFeatureDirection({ featureId: 'F5' }, { directory: f.dir }, { confirm: async () => true });
+  assert.ok(approval.ok);
+  await f.prepare();
+  const inspect = () => inspectDelivery(f.dir, 'F5');
+  const first = await inspect();
+  assert.equal(first.action.kind, 'implement-issue');
+  assert.equal(first.action.taskId, 'one');
+  const cli = fileURLToPath(new URL('../../cli/delivery', import.meta.url));
+  const wire = JSON.parse(execFileSync(process.execPath, [cli, 'call', 'delivery_next', '--stdin'],
+    { cwd: f.dir, input: JSON.stringify({ featureId: 'F5' }) }));
+  assert.deepEqual(wire.details.action, first.action);
+  const call = createMcpCaller(deliveryTools(), { cwd: f.dir, validate: createValidator() });
+  const mcp = await call('delivery_next', { featureId: 'F5' });
+  assert.deepEqual(JSON.parse(mcp.content[0].text), wire.details);
+  assert.equal((await workerStep(f.dir, scope)).stage, 'execute');
+  await assert.rejects(workerStep(f.dir, { ...scope, baseline: '0'.repeat(40) }), /different branch or baseline/);
+  await f.finish('one');
+  await f.prepare();
+  assert.equal((await inspect()).action.kind, 'validate-feature');
+  const beforeChecks = (await inspect()).state;
+  const checked = await f.checks();
+  assert.equal(checked.status, 'PASSED', JSON.stringify(checked));
+  await assert.rejects(verifyDelivery(f.dir, scope, beforeChecks), /changed before verification/);
+  assert.equal((await workerStep(f.dir, scope)).stage, 'verify');
+  assert.equal((await workerStep(f.dir, scope, { revision: true })).stage, 'execute');
+  const tool = deliveryTools().find(tool => tool.name === 'delivery_next');
+  const progress = await tool.execute({ featureId: 'F5' }, { cwd: f.dir });
+  assert.equal(progress.details.action?.kind, 'complete', JSON.stringify(progress.details));
+  assert.equal(progress.details.action.result.evidence, checked.evidenceRef);
+  await assert.rejects(verifyDelivery(f.dir, { ...scope, branch: 'other' }), /current passing/);
+  f.g('commit', '--allow-empty', '-qm', 'unvalidated change');
+  await assert.rejects(verifyDelivery(f.dir, scope), /current passing/);
+  assert.equal((await workerStep(f.dir, scope)).stage, 'execute');
+});

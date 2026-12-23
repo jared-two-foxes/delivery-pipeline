@@ -1,5 +1,4 @@
-// Pure control flow for /implement-next. No Pi, Git or Scaffold imports: the
-// extension injects them so the loop can be tested without a running agent.
+// Pi command syntax, prompts and messages. Delivery owns progression.
 
 const USAGE = "Usage: /implement-next [feature-id] [--max=N | --all]";
 
@@ -31,38 +30,13 @@ export function taskPrompt({ featureId, taskId, designRef }) {
   ].join("\n");
 }
 
-/**
- * Run eligible issues one per fresh session until `max`, no eligible issue, or an
- * issue that does not end `completed`. Outcomes are read from Scaffold, never from
- * the child session's prose.
- *
- * @param {object} deps
- * @param {() => Promise<null | {featureId: string, taskId: string, designRef: string}>} deps.selectNext
- * @param {(task: object) => Promise<void>} deps.runTask  runs the child session to idle
- * @param {(task: object) => Promise<string>} deps.statusOf  Scaffold status of the task after the run
- * @param {number} deps.max
- */
-export async function implementNext({ selectNext, runTask, statusOf, max }) {
-  const completed = [];
-  while (completed.length < max) {
-    const task = await selectNext();
-    if (!task) return { stopped: "no-eligible-issue", completed };
-    await runTask(task);
-    const status = await statusOf(task);
-    if (status !== "completed") return { stopped: "not-completed", task, status, completed };
-    completed.push(task.taskId);
-  }
-  return { stopped: "max-reached", completed };
-}
-
 export function describe(result) {
   const done = result.completed.length ? `Completed: ${result.completed.join(", ")}. ` : "";
   switch (result.stopped) {
     case "max-reached":
       return done + "Stopped at the requested limit.";
-    case "no-eligible-issue":
-      return done + "No eligible issue. This is not proof the feature is complete: " +
-        "run /skill:feature-delivery to check phase and run run_feature_checks.";
+    case "next-action":
+      return done + "Next delivery action: " + result.action.kind + (result.action.reason ? " (" + result.action.reason + ")" : "") + ". Continue with /skill:feature-delivery.";
     default:
       return done + `Issue ${result.task.taskId} ended ${result.status}, not completed. ` +
         "Inspect it with scaffold_tasks `issue` / inspect_issue_attempt in this session " +

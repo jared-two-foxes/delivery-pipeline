@@ -5,6 +5,11 @@ approval, then delivers each issue through tools that apply exact operations, ru
 review and make verified Git checkpoints. [Scaffold](https://github.com/jared-two-foxes/scaffold) keeps the
 task graph and an append-only ledger.
 
+The [Delivery Engine](docs/delivery-engine.md) derives the next action from
+existing state. Use `delivery_next` in MCP or run
+`echo '{"featureId":"SA-733"}' | delivery call delivery_next --stdin`.
+Inspection never starts an issue or grants publication approval.
+
 It runs across hosts from one set of tool definitions:
 
 | Host | How | Read |

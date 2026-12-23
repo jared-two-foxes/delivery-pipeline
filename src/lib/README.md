@@ -5,6 +5,7 @@ data contracts and reusable functions needed by multiple extension callers.
 
 | Directory | Owns |
 |---|---|
+| [`delivery/`](../../docs/delivery-engine.md) | State projection, next-action rules and bounded task progression |
 | `scaffold/` | Feature, issue, binding, and request types; structural request/response validation; issue requirement formatting |
 | [`commands/`](commands/README.md) | Ordered command execution, subprocess limits and workflow transport |
 | `verification/` | Issue handoff storage (`issue-handoff.mjs`), verification plans and repair rules, result semantics, review handoffs, receipt applicability, attempt ancestry, and checkpoint history |
