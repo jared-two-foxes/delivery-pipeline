@@ -27,6 +27,11 @@ export function deliveryState(feature, selectedId) {
 }
 
 // A suggested action never authorizes execution, approval, or publication.
+/**
+ * @param {ReturnType<typeof deliveryState>|null} state
+ * @param {{question?:string}} options
+ * @returns {import('./contract.mjs').DeliveryAction | {kind:'select-issue'}}
+ */
 export function nextAction(state, { question } = {}) {
   if (question) return { kind: 'request-input', question };
   if (!state) return { kind: 'prepare-design', reason: 'missing-feature' };

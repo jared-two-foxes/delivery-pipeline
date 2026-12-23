@@ -28,11 +28,15 @@ export async function inspectDelivery(cwd, featureId, { signal, question } = {})
       'Delivery state changed during selection. Inspect again.');
     state = deliveryState(feature, selected.data.context?.issue.id ?? null);
     action = nextAction(state);
+    if (action.kind === 'select-issue') throw new Error('Issue selection did not yield a decision');
   }
   signal?.throwIfAborted();
   return { schema: 'delivery.progress/v1', featureId, state, action };
 }
 
+/**
+ * @returns {Promise<import('./lib/delivery/contract.mjs').DeliveryResult>}
+ */
 export async function verifyDelivery(cwd, { ticket, branch, baseline }, expectedState) {
   const repository = root(cwd);
   const head = git(repository, ['rev-parse', 'HEAD']);
@@ -56,6 +60,7 @@ export async function verifyDelivery(cwd, { ticket, branch, baseline }, expected
     });
     requireValue(equal(feature, pre.feature) && pre.before.tree === record.binding.tree &&
       equal(feature, await scaffoldFeatureOrNull(repository, ticket)), 'Delivery changed during verification');
+    /** @type {import('./lib/delivery/contract.mjs').DeliveryResult} */
     const result = { schema: 'delivery.result/v1', ticket, branch, baseline, head, status: feature.validation.status,
       evidence, checks: record.checks.map(check => ({ name: check.name, exitCode: check.exit_code })) };
     return { before: pre.before, result };
@@ -65,6 +70,8 @@ export async function verifyDelivery(cwd, { ticket, branch, baseline }, expected
 // Expose only the identity and one decision to interactive hosts.
 export async function deliveryProgress(cwd, featureId, options = {}) {
   const { schema, state, action } = await inspectDelivery(cwd, featureId, options);
+  /** @type {{schema:string, featureId:string, instanceId?:string, designRef?:string,
+   * revision?:number, action:import('./lib/delivery/contract.mjs').ProgressAction}} */
   const progress = { schema, featureId, instanceId: state?.instanceId,
     designRef: state?.designRef, revision: state?.revision, action };
   if (action.kind === 'verify-result') {

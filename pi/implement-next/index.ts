@@ -33,10 +33,11 @@ export default function (pi: ExtensionAPI) {
                 await child.waitForIdle();
               },
             });
-            if (r?.cancelled) throw new Error("New session was cancelled");
+            return { cancelled: Boolean(r?.cancelled) };
           },
         });
-        current.ui.notify(describe(result), result.stopped === "not-completed" ? "warning" : "info");
+        current.ui.notify(describe(result), result.kind === "failed" ? "error" :
+          result.kind === "interrupted" || result.kind === "blocked" ? "warning" : "info");
       } catch (error) {
         current.ui.notify(error instanceof Error ? error.message : String(error), "error");
       }

@@ -110,3 +110,26 @@ inspection. The existing task and recovery tools retain detailed retry and
 amendment policy. A host must surface real questions and supply approved
 answers. The engine cannot infer missing product requirements from a failed
 check or convert a question into approval.
+
+## Execution contract
+
+[Delivery types](../src/lib/delivery/contract.mjs) distinguish the action proposed
+by inspection, the outcome of a bounded run, and an authenticated delivery result.
+Selection stays internal to inspection. Only successful verification can turn
+`verify-result` into a `complete` progress action carrying `delivery.result/v1`.
+
+Pi's `/implement-next` dispatches only `implement-issue`. Each invocation returns
+an `ExecutionOutcome` with the issue IDs confirmed checkpointed during this run.
+
+| Kind | Host responsibility |
+| --- | --- |
+| limit | Report the requested session bound was reached. |
+| handoff | Surface the next action for a different handler, including validation or recovery. |
+| blocked | Show the engine's reason and optional issue ID. |
+| interrupted | Surface the human question or approval request, cancellation, or incomplete task and its next action. |
+| failed | Report the inspect, execute or reconcile stage and error message. |
+
+A session may return `{ cancelled: true }`. An optional abort signal is checked
+between operations. The host owns stopping any in-flight child. On resumption,
+inspect Scaffold again. Outcomes are ephemeral and confer no retry, approval
+or publication authority. The CLI, MCP and worker wire formats are unchanged.
