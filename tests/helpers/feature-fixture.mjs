@@ -123,7 +123,7 @@ export async function fixture(t) {
       ],
     });
   };
-  async function finish(id, empty = false) {
+  async function finish(id, empty = false, { checkpoint = true } = {}) {
     await call("start", { task_id: id });
     const args = {
       task: { featureId: "F5", taskId: id, designRef },
@@ -171,7 +171,8 @@ export async function fixture(t) {
         summary: "Verified task",
       },
     });
-    const checkpoint = await checkpointVerifiedTask(
+    if (!checkpoint) return;
+    const checkpointResult = await checkpointVerifiedTask(
       {
         task: args.task,
         evidenceRef: attempt.evidence.reference,
@@ -184,8 +185,8 @@ export async function fixture(t) {
       { directory: dir },
       { scaffoldOptions, authorize: async () => true },
     );
-    assert.equal(checkpoint.ok, true, JSON.stringify(checkpoint));
-    return checkpoint;
+    assert.equal(checkpointResult.ok, true, JSON.stringify(checkpointResult));
+    return checkpointResult;
   }
   const review = path.join(root, "review.cjs"),
     capture = path.join(root, "capture.json");

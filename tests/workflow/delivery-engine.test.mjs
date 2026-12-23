@@ -1,3 +1,7 @@
+import { verifyWorkspace } from '../../src/lib/delivery/workspace.mjs';
+import { snapshot } from '../../src/lib/git/snapshot.mjs';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { approveGraph } from '../helpers/issue-plan.mjs';
 import { approveFeatureDirection } from '../../src/tools/scaffold/feature-authorization.mjs';
 import { test } from 'node:test';
@@ -5,7 +9,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { deliveryState, nextAction } from '../../src/lib/delivery/engine.mjs';
-import { inspectDelivery, verifyDelivery, workerStep } from '../../src/delivery.mjs';
+import { inspectDelivery, lastCheckpoint, verifyDelivery, workerStep } from '../../src/delivery.mjs';
 import { createMcpCaller } from '../../src/lib/host/mcp.mjs';
 import { createValidator, deliveryTools } from '../../src/registry.mjs';
 import { fixture, integration } from '../helpers/feature-fixture.mjs';
@@ -89,4 +93,30 @@ test('one real feature progresses from selection through authenticated result an
   f.g('commit', '--allow-empty', '-qm', 'unvalidated change');
   await assert.rejects(verifyDelivery(f.dir, scope), /current passing/);
   assert.equal((await workerStep(f.dir, scope)).stage, 'execute');
+});
+
+test('checkpoint diagnostics survive an interrupted second checkpoint', integration, async t => {
+  const f = await fixture(t);
+  await f.add('parent');
+  await f.add('one', [], 'parent');
+  await f.finish('one');
+  const first = f.g('rev-parse', 'HEAD');
+  await f.finish('parent', true, { checkpoint: false });
+  assert.equal(await lastCheckpoint(f.dir, {
+    ticket: 'F5', branch: 'feature/test', baseline: f.base,
+  }), first);
+});
+
+test('verification rejects late branch, worktree and index changes', integration, async t => {
+  const f = await fixture(t);
+  const before = await snapshot(f.dir);
+  const verify = change => verifyWorkspace(f.dir, 'feature/test', before.head, async () => {
+    await change();
+    return { before, result: 'complete' };
+  });
+  assert.equal(await verify(() => {}), 'complete');
+  await assert.rejects(verify(() => f.g('checkout', '-qb', 'other')), /changed during verification/);
+  f.g('checkout', '-q', 'feature/test');
+  await assert.rejects(verify(() => writeFile(join(f.dir, 'late.txt'), 'edit')), /changed during verification/);
+  await assert.rejects(verify(() => f.g('add', 'late.txt')), /changed during verification/);
 });

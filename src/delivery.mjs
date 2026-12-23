@@ -1,7 +1,7 @@
 // Public, read-only delivery API. Consumers need no ledger or receipt parsers.
 import { isDeepStrictEqual as equal } from 'node:util';
 import { deliveryState, nextAction } from './lib/delivery/engine.mjs';
-import { ledgerCheckpoints } from './lib/verification/checkpoints.mjs';
+import { verifyWorkspace } from './lib/delivery/workspace.mjs';
 import { requireFeaturePass } from './lib/verification/recorded-pass.mjs';
 import { readFeatureEvidence } from './lib/evidence/store.mjs';
 import { retainedDecisions } from './lib/evidence/operator-decisions.mjs';
@@ -38,26 +38,28 @@ export async function verifyDelivery(cwd, { ticket, branch, baseline }, expected
   const head = git(repository, ['rev-parse', 'HEAD']);
   requireValue(head !== baseline, 'Delivery incomplete for ' + ticket +
     ': HEAD is still at baseline ' + baseline + '. No result can be published.');
-  const feature = await scaffoldFeatureOrNull(repository, ticket);
-  if (expectedState) requireValue(feature && equal(expectedState, deliveryState(feature)),
-    'Delivery changed before verification. Inspect again.');
-  requireValue(matches(feature, { ticket, branch, baseline }) &&
-    feature.head === head && nextAction(deliveryState(feature)).kind === 'verify-result' &&
-    ['checked', 'verified'].includes(feature.validation.status),
-  'No current passing validation at the configured branch and checkout HEAD');
-  const finished = feature.validation.history.findLast(event =>
-    event.event === 'finished' && event.attempt_id === feature.validation.current);
-  const evidence = finished.result.reference;
-  const record = await readFeatureEvidence(repository, evidence, { featureId: ticket });
-  requireFeaturePass(feature, finished, record);
-  const pre = await featurePreconditions(repository, {
-    featureId: ticket, designRef: feature.design_ref, featureBaseRef: baseline, headRef: head, branch,
+  return verifyWorkspace(repository, branch, head, async () => {
+    const feature = await scaffoldFeatureOrNull(repository, ticket);
+    if (expectedState) requireValue(feature && equal(expectedState, deliveryState(feature)),
+      'Delivery changed before verification. Inspect again.');
+    requireValue(matches(feature, { ticket, branch, baseline }) &&
+      feature.head === head && nextAction(deliveryState(feature)).kind === 'verify-result' &&
+      ['checked', 'verified'].includes(feature.validation.status),
+    'No current passing validation at the configured branch and checkout HEAD');
+    const finished = feature.validation.history.findLast(event =>
+      event.event === 'finished' && event.attempt_id === feature.validation.current);
+    const evidence = finished.result.reference;
+    const record = await readFeatureEvidence(repository, evidence, { featureId: ticket });
+    requireFeaturePass(feature, finished, record);
+    const pre = await featurePreconditions(repository, {
+      featureId: ticket, designRef: feature.design_ref, featureBaseRef: baseline, headRef: head, branch,
+    });
+    requireValue(equal(feature, pre.feature) && pre.before.tree === record.binding.tree &&
+      equal(feature, await scaffoldFeatureOrNull(repository, ticket)), 'Delivery changed during verification');
+    const result = { schema: 'delivery.result/v1', ticket, branch, baseline, head, status: feature.validation.status,
+      evidence, checks: record.checks.map(check => ({ name: check.name, exitCode: check.exit_code })) };
+    return { before: pre.before, result };
   });
-  requireValue(equal(feature, pre.feature) && pre.before.tree === record.binding.tree &&
-    equal(feature, await scaffoldFeatureOrNull(repository, ticket)) &&
-    git(repository, ['rev-parse', 'HEAD']) === head, 'Delivery changed during verification');
-  return { schema: 'delivery.result/v1', ticket, branch, baseline, head, status: feature.validation.status,
-    evidence, checks: record.checks.map(check => ({ name: check.name, exitCode: check.exit_code })) };
 }
 
 // Expose only the identity and one decision to interactive hosts.
@@ -91,7 +93,7 @@ export async function workerStep(cwd, scope, { revision = false } = {}) {
 
 export async function lastCheckpoint(cwd, scope) {
   const feature = await scaffoldFeatureOrNull(cwd, scope.ticket);
-  return matches(feature, scope) ? ledgerCheckpoints(feature).at(-1)?.commit : undefined;
+  return matches(feature, scope) ? feature.history?.findLast(segment => segment.kind === 'checkpoint')?.commit : undefined;
 }
 
 export async function acknowledgedDecisions(cwd, scope, references) {
