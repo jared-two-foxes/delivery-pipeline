@@ -169,3 +169,20 @@ When inspection selects `verify-result`, the public runner verifies evidence
 against the inspected state, even at the action limit. This read consumes no
 handler slot. Only this path returns a `complete` outcome. Pi's narrower
 implementation command hands verification back to the host.
+
+## Host adapters
+
+The dispatcher and single-step adapters share `decideStep`. A host supplies
+only the capabilities it owns. Authorization, validation and retained evidence
+remain in the existing delivery tools.
+
+| Host | Entry point | Execution boundary |
+| --- | --- | --- |
+| Pi command | `runImplementation(cwd, { featureId, max, runTask, signal })` | The engine discovers a sole feature when the ID is omitted. Pi starts one fresh session per selected issue. |
+| CLI and MCP | `delivery_next` via `deliveryProgress` | Read one decision and verify any completion candidate. The caller invokes native tools separately. |
+| Daemon worker | `workerStep` followed by `verifyDelivery` | The worker runs the requested skill in its own process. Revision feedback and outstanding decisions take precedence over a retained pass. |
+| Embedded host | `runDelivery` | Explicit handlers execute in the bounded loop. |
+
+Single-step calls supply no action handlers. The CLI and MCP expose the same
+compact progress response. The worker defers authentication until its separate
+verification stage, so a request to verify is never itself proof of success.

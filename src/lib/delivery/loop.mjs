@@ -16,6 +16,31 @@ export function implementNext({ inspect, runTask, max, signal }) {
 const executable = new Set(['prepare-design', 'implement-issue', 'resume-issue',
   'recover-attempt', 'checkpoint', 'validate-feature', 'recover-validation']);
 
+// Single-step hosts stop at the same boundaries as the in-process loop.
+// With no registered handlers, every executable action becomes a handoff.
+/**
+ * @param {{state:State|null, action:import('./contract.mjs').DeliveryAction}} snapshot
+ * @param {{verify?:(state:State)=>Promise<import('./contract.mjs').DeliveryResult>,
+ *   handlers?:Record<string, Handler>, completed?:string[], atLimit?:boolean, signal?:AbortSignal}} options
+ * @returns {Promise<import('./contract.mjs').ExecutionOutcome | {kind:'dispatch', handler:Handler}>}
+ */
+export async function decideStep({ state, action }, {
+  verify, handlers = {}, completed = [], atLimit = false, signal,
+} = {}) {
+  signal?.throwIfAborted();
+  if (action.kind === 'verify-result' && verify && state) {
+    const result = await verify(state);
+    signal?.throwIfAborted();
+    return { kind: 'complete', result, completed };
+  }
+  if (['request-input', 'await-approval', 'blocked'].includes(action.kind))
+    return stopForAction(action, completed);
+  if (atLimit) return { kind: 'limit', completed };
+  if (!executable.has(action.kind) || !Object.hasOwn(handlers, action.kind))
+    return stopForAction(action, completed);
+  return { kind: 'dispatch', handler: handlers[action.kind] };
+}
+
 /**
  * @typedef {ReturnType<typeof import('./engine.mjs').deliveryState>} State
  * @typedef {(input:{action:import('./contract.mjs').DeliveryAction, featureId:string,
@@ -40,16 +65,10 @@ export async function dispatchDelivery({ inspect, handlers, max, signal, verify 
     for (let count = 0; ; count++) {
       signal?.throwIfAborted();
       const { state, action } = current;
-      if (action.kind === 'verify-result' && verify && state) {
-        stage = 'reconcile';
-        const result = await verify(state);
-        signal?.throwIfAborted();
-        return { kind: 'complete', result, completed };
-      }
-      if (['request-input', 'await-approval', 'blocked'].includes(action.kind))
-        return stopForAction(action, completed);
-      if (count >= max) return { kind: 'limit', completed };
-      if (!executable.has(action.kind) || !Object.hasOwn(handlers, action.kind)) return stopForAction(action, completed);
+      stage = 'reconcile';
+      const decision = await decideStep(current, { verify, handlers, completed, signal, atLimit: count >= max });
+      signal?.throwIfAborted();
+      if (decision.kind !== 'dispatch') return decision;
       const featureId = state?.featureId ?? current.featureId;
       if (!featureId || (!state && action.kind !== 'prepare-design'))
         throw new Error('Missing feature identity');
@@ -61,7 +80,7 @@ export async function dispatchDelivery({ inspect, handlers, max, signal, verify 
       if (seen.has(key)) return { kind: 'interrupted', reason: 'stalled', action, completed };
       seen.add(key);
       stage = 'execute';
-      const session = await handlers[action.kind]({ featureId, action: { ...action },
+      const session = await decision.handler({ featureId, action: { ...action },
         task: task && { ...task }, signal });
       if (session && session.cancelled)
         return { kind: 'interrupted', reason: 'cancelled', task, completed };

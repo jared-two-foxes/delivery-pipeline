@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { deliveryState, nextAction } from '../../src/lib/delivery/engine.mjs';
-import { inspectDelivery, runDelivery, lastCheckpoint, verifyDelivery, workerStep } from '../../src/delivery.mjs';
+import { deliveryProgress, inspectDelivery, runDelivery, runImplementation, lastCheckpoint, verifyDelivery, workerStep } from '../../src/delivery.mjs';
 import { createMcpCaller } from '../../src/lib/host/mcp.mjs';
 import { createValidator, deliveryTools } from '../../src/registry.mjs';
 import { fixture, integration } from '../helpers/feature-fixture.mjs';
@@ -60,6 +60,9 @@ test('one real feature progresses from selection through authenticated result an
   assert.equal((await workerStep(f.dir, scope)).stage, 'prepare');
   await approveGraph(f.call);
   assert.equal((await inspectDelivery(f.dir, 'F5')).action.kind, 'await-approval');
+  const paused = await runImplementation(f.dir, { featureId: 'F5', runTask: assert.fail });
+  assert.equal(paused.reason, 'human');
+  assert.equal((await workerStep(f.dir, scope)).stage, 'prepare');
   const approval = await approveFeatureDirection({ featureId: 'F5' }, { directory: f.dir }, { confirm: async () => true });
   assert.ok(approval.ok);
   await f.prepare();
@@ -71,12 +74,20 @@ test('one real feature progresses from selection through authenticated result an
   const wire = JSON.parse(execFileSync(process.execPath, [cli, 'call', 'delivery_next', '--stdin'],
     { cwd: f.dir, input: JSON.stringify({ featureId: 'F5' }) }));
   assert.deepEqual(wire.details.action, first.action);
+  const readOnly = await deliveryProgress(f.dir, 'F5', { handlers: { 'implement-issue': assert.fail } });
+  assert.deepEqual(readOnly.action, first.action);
   const call = createMcpCaller(deliveryTools(), { cwd: f.dir, validate: createValidator() });
   const mcp = await call('delivery_next', { featureId: 'F5' });
   assert.deepEqual(JSON.parse(mcp.content[0].text), wire.details);
   assert.equal((await workerStep(f.dir, scope)).stage, 'execute');
   await assert.rejects(workerStep(f.dir, { ...scope, baseline: '0'.repeat(40) }), /different branch or baseline/);
-  await f.finish('one');
+  const pi = await runImplementation(f.dir, {
+    runTask: async task => {
+      assert.equal(task.taskId, first.action.taskId);
+      await f.finish(task.taskId);
+    },
+  });
+  assert.deepEqual(pi, { kind: 'limit', completed: ['one'] });
   await f.prepare();
   assert.equal((await inspect()).action.kind, 'validate-feature');
   const beforeChecks = (await inspect()).state;
@@ -89,6 +100,10 @@ test('one real feature progresses from selection through authenticated result an
   const progress = await tool.execute({ featureId: 'F5' }, { cwd: f.dir });
   assert.equal(progress.details.action?.kind, 'complete', JSON.stringify(progress.details));
   assert.equal(progress.details.action.result.evidence, checked.evidenceRef);
+  const handoff = await runImplementation(f.dir, { featureId: 'F5', runTask: assert.fail });
+  assert.equal(handoff.action.kind, 'verify-result');
+  const completed = await call('delivery_next', { featureId: 'F5' });
+  assert.deepEqual(JSON.parse(completed.content[0].text), progress.details);
   await assert.rejects(verifyDelivery(f.dir, { ...scope, branch: 'other' }), /current passing/);
   f.g('commit', '--allow-empty', '-qm', 'unvalidated change');
   await assert.rejects(verifyDelivery(f.dir, scope), /current passing/);
