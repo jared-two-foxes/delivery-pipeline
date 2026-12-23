@@ -12,6 +12,7 @@
  *   checks:Array<{name:string, exitCode:number}>}} DeliveryResult
  * @typedef {DeliveryAction | {kind:'complete', result:DeliveryResult}} ProgressAction
  * @typedef {{completed:string[]} & (
+ *   {kind:'interrupted', reason:'retry'|'design', task:Task, recovery:import('./recovery.mjs').Recovery} |
  *   {kind:'limit'} |
  *   {kind:'complete', result:DeliveryResult} |
  *   {kind:'interrupted', reason:'stalled', action:DeliveryAction} |

@@ -1,3 +1,4 @@
+import { recoveryFor } from './recovery.mjs';
 import { stopForAction } from './contract.mjs';
 
 /**
@@ -44,14 +45,15 @@ export async function decideStep({ state, action }, {
 /**
  * @typedef {ReturnType<typeof import('./engine.mjs').deliveryState>} State
  * @typedef {(input:{action:import('./contract.mjs').DeliveryAction, featureId:string,
- *   task?:import('./contract.mjs').Task, signal?:AbortSignal})=>Promise<void|{cancelled:boolean}>} Handler
+ *   task?:import('./contract.mjs').Task, recovery?:import('./recovery.mjs').Recovery,
+ *   signal?:AbortSignal})=>Promise<void|{cancelled:boolean}|{question:string}>} Handler
  * @param {{inspect:()=>Promise<{featureId?:string, state:State|null,
- *   action:import('./contract.mjs').DeliveryAction}>, handlers:Record<string, Handler>,
+ *   action:import('./contract.mjs').DeliveryAction}>, handlers:Record<string, Handler>, retryFrom?:string,
  *   max:number, signal?:AbortSignal,
  *   verify?:(state:State)=>Promise<import('./contract.mjs').DeliveryResult>}} options
  * @returns {Promise<import('./contract.mjs').ExecutionOutcome>}
  */
-export async function dispatchDelivery({ inspect, handlers, max, signal, verify }) {
+export async function dispatchDelivery({ inspect, handlers, max, signal, verify, retryFrom }) {
   const completed = [];
   /** @type {'inspect'|'execute'|'reconcile'} */
   let stage = 'inspect';
@@ -76,13 +78,21 @@ export async function dispatchDelivery({ inspect, handlers, max, signal, verify 
         ? { featureId, taskId: action.taskId, designRef: state.designRef } : undefined;
       if (['implement-issue', 'checkpoint', 'resume-issue', 'recover-attempt'].includes(action.kind) && !task)
         throw new Error('Missing issue identity');
+      const recovery = recoveryFor(state, action);
+      if (task && recovery?.kind === 'design')
+        return { kind: 'interrupted', reason: 'design', task, recovery, completed };
+      if (task && recovery?.kind === 'retry') {
+        if (retryFrom !== recovery.reference)
+          return { kind: 'interrupted', reason: 'retry', task, recovery, completed };
+        retryFrom = undefined;
+      }
       const key = JSON.stringify([action.kind, task?.taskId, action.kind === 'prepare-design' && action.reason]);
       if (seen.has(key)) return { kind: 'interrupted', reason: 'stalled', action, completed };
       seen.add(key);
       stage = 'execute';
       const session = await decision.handler({ featureId, action: { ...action },
-        task: task && { ...task }, signal });
-      if (session && session.cancelled)
+        task: task && { ...task }, recovery, signal });
+      if (session && typeof session === 'object' && 'cancelled' in session && session.cancelled)
         return { kind: 'interrupted', reason: 'cancelled', task, completed };
       signal?.throwIfAborted();
       stage = 'reconcile';
@@ -95,19 +105,22 @@ export async function dispatchDelivery({ inspect, handlers, max, signal, verify 
         throw new Error('Feature changed during action execution');
       if (next.state && next.state.featureId !== featureId)
         throw new Error('Unexpected feature after preparation');
-      if (task) {
-        const issue = next.state?.issues.find(t => t.id === task.taskId);
-        if (issue?.status === 'completed' && issue.checkpoint) {
-          completed.push(task.taskId);
-        } else if (next.action.kind === 'request-input' || next.action.kind === 'await-approval' ||
-            next.action.kind === 'blocked') {
-          return stopForAction(next.action, completed);
-        } else if (!('taskId' in next.action && next.action.taskId === task.taskId &&
-            next.action.kind !== action.kind && executable.has(next.action.kind) &&
-            Object.hasOwn(handlers, next.action.kind))) {
-          return { kind: 'interrupted', reason: 'incomplete', task, action: next.action,
+      const question = session && typeof session === 'object' && 'question' in session ? session.question : undefined;
+      if (question !== undefined && (typeof question !== 'string' || !question.trim()))
+        throw new Error('Expected a non-empty operator question');
+      const issue = task && next.state?.issues.find(t => t.id === task.taskId);
+      const checkpointed = issue?.status === 'completed' && issue.checkpoint;
+      if (checkpointed) completed.push(task.taskId);
+      if (question) return stopForAction({ kind: 'request-input', question }, completed);
+      if (task && !checkpointed) {
+        const follow = next.action;
+        if (follow.kind === 'request-input' || follow.kind === 'await-approval' || follow.kind === 'blocked')
+          return stopForAction(follow, completed);
+        const canContinue = 'taskId' in follow && follow.taskId === task.taskId &&
+          follow.kind !== action.kind && executable.has(follow.kind) && Object.hasOwn(handlers, follow.kind);
+        if (!canContinue)
+          return { kind: 'interrupted', reason: 'incomplete', task, action: follow,
             status: issue?.status === 'completed' ? 'awaiting checkpoint' : issue?.status ?? 'missing', completed };
-        }
       }
       current = next;
       task = undefined;

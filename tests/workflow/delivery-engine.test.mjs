@@ -120,6 +120,20 @@ test('checkpoint diagnostics survive an interrupted second checkpoint', integrat
   assert.equal(await lastCheckpoint(f.dir, {
     ticket: 'F5', branch: 'feature/test', baseline: f.base,
   }), first);
+  const paused = await runDelivery(f.dir, 'F5', { handlers: {
+    checkpoint: async ({ recovery, task }) => {
+      assert.equal(task.taskId, 'parent');
+      assert.equal(recovery.kind, 'checkpoint');
+      assert.equal(recovery.reference, (await f.call('list')).feature.tasks.parent.attempts.at(-1).receipt);
+      return { question: 'Confirm checkpoint?' };
+    },
+  } });
+  assert.equal(paused.reason, 'human', JSON.stringify(paused));
+  const pending = await runDelivery(f.dir, 'F5', {
+    question: paused.action.question, handlers: { checkpoint: assert.fail },
+  });
+  assert.deepEqual(pending, paused);
+  assert.equal((await inspectDelivery(f.dir, 'F5')).action.kind, 'checkpoint');
 });
 
 test('verification rejects late branch, worktree and index changes', integration, async t => {

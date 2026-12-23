@@ -7,8 +7,8 @@ function inspectSequence(...steps) {
     const [kind, checkpoint, overrides] = steps.shift();
     return {
       state: { featureId: 'f', instanceId: 'i', designRef: 'd', branch: 'b', baseline: 'base',
-        issues: [{ id: 'a', status: 'completed', checkpoint }], ...overrides },
-      action: ['implement-issue', 'checkpoint'].includes(kind) ? { kind, taskId: 'a' } : { kind },
+        issues: [{ id: 'a', status: 'completed', receipt: 'pass', checkpoint }], ...overrides },
+      action: ['implement-issue', 'checkpoint', 'resume-issue', 'recover-attempt'].includes(kind) ? { kind, taskId: 'a' } : { kind },
     };
   };
 }
@@ -47,4 +47,60 @@ test('approval cannot be automated by registering a handler', async () => {
   const result = await dispatchDelivery({ max: 1, inspect: inspectSequence(['await-approval']),
     handlers: { 'await-approval': assert.fail } });
   assert.equal(result.reason, 'human');
+});
+
+const active = patch => ({ issues: [{ id: 'a', status: 'in_progress', attempt: 3,
+  attemptStatus: 'BLOCKED', receipt: 'latest', ...patch }] });
+
+test('only an explicit current receipt permits a blocked attempt to continue', async () => {
+  for (const retryFrom of [undefined, 'stale', 'latest']) {
+    let calls = 0;
+    const outcome = await dispatchDelivery({
+      max: Infinity, retryFrom,
+      inspect: inspectSequence(['resume-issue', null, active()], ['validate-feature', 'sha']),
+      handlers: { 'resume-issue': async ({ recovery }) => {
+        calls++;
+        assert.deepEqual(recovery, { kind: 'retry', consumed: 3, reference: 'latest' });
+      } },
+    });
+    if (retryFrom === 'latest') {
+      assert.equal(calls, 1);
+      assert.deepEqual(outcome.completed, ['a']);
+    } else {
+      assert.equal(calls, 0);
+      assert.equal(outcome.reason, 'retry');
+      assert.equal(outcome.recovery.reference, 'latest');
+    }
+  }
+});
+
+test('design changes cannot be bypassed by supplying a retry receipt', async () => {
+  const outcome = await dispatchDelivery({
+    max: 1, retryFrom: 'latest', handlers: { 'resume-issue': assert.fail },
+    inspect: inspectSequence(['resume-issue', null, active({ attemptStatus: 'NEEDS_DESIGN' })]),
+  });
+  assert.equal(outcome.reason, 'design');
+});
+
+test('recovery hands off the retained invocation, suspension or validation identity', async () => {
+  for (const [kind, state, expected] of [
+    ['recover-attempt', active({ inflight: 'reservation' }),
+      { kind: 'inflight', reference: 'reservation', consumed: 3 }],
+    ['resume-issue', active({ suspended: true, suspensionRef: 'parked' }),
+      { kind: 'suspension', reference: 'parked', consumed: 3 }],
+    ['resume-issue', active({ handoff: 'restored', head: 'restored' }),
+      { kind: 'handoff', reference: 'restored', consumed: 3 }],
+    ['recover-validation', { validationAttempt: 'v1' }, { kind: 'validation', attemptId: 'v1' }],
+  ]) {
+    const outcome = await dispatchDelivery({
+      max: 2, inspect: inspectSequence([kind, null, state], ['validate-feature', 'sha']),
+      handlers: { [kind]: async ({ recovery }) => {
+        assert.deepEqual(recovery, expected);
+        return { question: 'Continue?' };
+      }, 'validate-feature': assert.fail },
+    });
+    assert.equal(outcome.reason, 'human');
+    assert.equal(outcome.action.question, 'Continue?');
+    assert.deepEqual(outcome.completed, kind === 'recover-validation' ? [] : ['a']);
+  }
 });

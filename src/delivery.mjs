@@ -130,9 +130,9 @@ function verifier(cwd, ticket) {
 }
 
 // Only explicit host handlers can perform work. Verification stays engine-owned.
-export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question } = {}) {
+export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question, retryFrom } = {}) {
   return dispatchDelivery({
-    handlers, max, signal,
+    handlers, max, signal, retryFrom,
     inspect: () => inspectDelivery(cwd, featureId, { signal, question }),
     verify: verifier(cwd, featureId),
   });

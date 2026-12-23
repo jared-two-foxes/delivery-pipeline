@@ -186,3 +186,31 @@ remain in the existing delivery tools.
 Single-step calls supply no action handlers. The CLI and MCP expose the same
 compact progress response. The worker defers authentication until its separate
 verification stage, so a request to verify is never itself proof of success.
+
+## Recovery and resumption
+
+Call `runDelivery` again against the same checkout and feature. The engine
+reconstructs the next step from Scaffold each time. It never stores a second
+cursor or resets the consumed attempt count.
+
+| Retained state | Handler input or stop |
+| --- | --- |
+| Open invocation | `recover-attempt` receives the in-flight reservation. Inspect it before doing any work. |
+| Passed attempt or missing checkpoint | The recovery or checkpoint handler receives the passing receipt for finalization. |
+| Suspended issue | The resume handler receives the suspension reference. After restoration the current handoff supersedes the old attempt. |
+| Interrupted validation | The recovery handler receives the current validation attempt ID. |
+| Design correction required | Stop with reason `design`. Reconcile the design through native tools. |
+| Blocked attempt | A registered continuation handler requires `retryFrom` matching the current journal head or, for older records, the latest receipt. |
+
+A missing or stale retry reference yields an interruption with reason `retry`.
+Inspect the returned `recovery.reference` and diagnose the failure before
+supplying it on a subsequent run. The dispatcher consumes that choice once
+per invocation. Native tools still authenticate receipts, check the workspace,
+and enforce approvals and retry limits. Without a registered handler, the host
+gets the ordinary handoff. Read-only inspection never retries work.
+
+A handler can return `{ question: 'Which tenant should be used?' }`. After
+reconciliation the run stops with the question and any confirmed checkpoints.
+The host retains and surfaces the question. Pass it as `question` while pending,
+record the answer through the existing operator decision mechanism, then
+resume without the pending question. Clearing a question grants no approval.
