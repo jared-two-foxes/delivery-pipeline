@@ -13,6 +13,8 @@
  * @typedef {DeliveryAction | {kind:'complete', result:DeliveryResult}} ProgressAction
  * @typedef {{completed:string[]} & (
  *   {kind:'limit'} |
+ *   {kind:'complete', result:DeliveryResult} |
+ *   {kind:'interrupted', reason:'stalled', action:DeliveryAction} |
  *   {kind:'handoff', action:DeliveryActionWithoutStops} |
  *   {kind:'blocked', action:BlockedAction} |
  *   {kind:'interrupted', reason:'human', action:HumanAction} |

@@ -1,4 +1,5 @@
-// Public, read-only delivery API. Consumers need no ledger or receipt parsers.
+import { dispatchDelivery } from './lib/delivery/loop.mjs';
+// Public delivery API. Consumers need no ledger or receipt parsers.
 import { isDeepStrictEqual as equal } from 'node:util';
 import { deliveryState, nextAction } from './lib/delivery/engine.mjs';
 import { verifyWorkspace } from './lib/delivery/workspace.mjs';
@@ -105,4 +106,15 @@ export async function lastCheckpoint(cwd, scope) {
 
 export async function acknowledgedDecisions(cwd, scope, references) {
   return retainedDecisions(cwd, await scaffoldFeatureOrNull(cwd, scope.ticket), scope, references);
+}
+
+// Only explicit host handlers can perform work. Verification stays engine-owned.
+export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question } = {}) {
+  return dispatchDelivery({
+    handlers, max, signal,
+    inspect: () => inspectDelivery(cwd, featureId, { signal, question }),
+    verify: state => verifyDelivery(cwd, {
+      ticket: featureId, branch: state.branch, baseline: state.baseline,
+    }, state),
+  });
 }

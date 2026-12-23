@@ -133,3 +133,39 @@ A session may return `{ cancelled: true }`. An optional abort signal is checked
 between operations. The host owns stopping any in-flight child. On resumption,
 inspect Scaffold again. Outcomes are ephemeral and confer no retry, approval
 or publication authority. The CLI, MCP and worker wire formats are unchanged.
+
+## Dispatching actions
+
+Use `runDelivery(cwd, featureId, { handlers, max, signal, question })` from
+`src/delivery.mjs` to run a bounded sequence. The default limit is one handler
+invocation. Each host registers only the work it supports.
+
+```js
+const outcome = await runDelivery(cwd, featureId, {
+  max: 3,
+  handlers: {
+    'implement-issue': ({ task, signal }) => startSession(task, signal),
+    checkpoint: ({ task }) => recordCheckpoint(task),
+    'validate-feature': ({ featureId }) => runChecks(featureId),
+  },
+});
+```
+
+Handlers receive the feature ID, proposed action, optional task identity and
+abort signal. They may also handle `prepare-design`, `resume-issue`,
+`recover-attempt` and `recover-validation`. Each handler must enforce its own
+authorization and persist its work through the existing tools. It may report
+cancellation or throw on failure. The engine re-inspects Scaffold after each
+successful invocation. A handler's return value cannot establish completion.
+
+The dispatcher stops for human decisions, blocks, unsupported actions and
+the action limit. An unfinished issue can progress only to another registered
+step for that same issue. Feature identity, branch and baseline must remain
+stable. Only preparation may change the design reference. Repeating an action
+for the same issue within a run yields a `stalled` interruption, preventing
+implicit retries. Preparation distinguishes missing and unfinished designs.
+
+When inspection selects `verify-result`, the public runner verifies evidence
+against the inspected state, even at the action limit. This read consumes no
+handler slot. Only this path returns a `complete` outcome. Pi's narrower
+implementation command hands verification back to the host.

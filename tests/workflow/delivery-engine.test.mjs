@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { deliveryState, nextAction } from '../../src/lib/delivery/engine.mjs';
-import { inspectDelivery, lastCheckpoint, verifyDelivery, workerStep } from '../../src/delivery.mjs';
+import { inspectDelivery, runDelivery, lastCheckpoint, verifyDelivery, workerStep } from '../../src/delivery.mjs';
 import { createMcpCaller } from '../../src/lib/host/mcp.mjs';
 import { createValidator, deliveryTools } from '../../src/registry.mjs';
 import { fixture, integration } from '../helpers/feature-fixture.mjs';
@@ -119,4 +119,30 @@ test('verification rejects late branch, worktree and index changes', integration
   f.g('checkout', '-q', 'feature/test');
   await assert.rejects(verify(() => writeFile(join(f.dir, 'late.txt'), 'edit')), /changed during verification/);
   await assert.rejects(verify(() => f.g('add', 'late.txt')), /changed during verification/);
+});
+
+test('runDelivery follows persisted actions through authenticated completion', integration, async t => {
+  const f = await fixture(t);
+  const calls = [];
+  const result = await runDelivery(f.dir, 'F5', { max: 4, handlers: {
+    'prepare-design': async () => {
+      calls.push('prepare');
+      await f.add('one', [], 'F5');
+      await approveGraph(f.call);
+      await approveFeatureDirection({ featureId: 'F5' }, { directory: f.dir }, { confirm: async () => true });
+    },
+    'implement-issue': async ({ task }) => {
+      calls.push(task.taskId);
+      await f.finish(task.taskId, task.taskId === 'F5');
+    },
+    'validate-feature': async () => {
+      calls.push('checks');
+      await f.checks();
+    },
+    'verify-result': assert.fail,
+  } });
+  assert.equal(result.kind, 'complete', JSON.stringify(result));
+  assert.equal(result.result.head, f.g('rev-parse', 'HEAD'));
+  assert.deepEqual(calls, ['prepare', 'one', 'F5', 'checks']);
+  assert.deepEqual(result.completed, ['one', 'F5']);
 });
