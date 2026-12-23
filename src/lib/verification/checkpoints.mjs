@@ -1,10 +1,7 @@
 // The ledger's checkpoints as validation uses them: oldest first, each with its receipt reference.
 //
-// Scaffold already refuses a checkpoint that does not continue the recorded head, and a completion that
-// does not cite a recorded PASSED attempt, so receipts are not re-read here. What remains are the two
-// mistakes that can still happen: a task marked completed with no checkpoint, and a checkpoint whose
-// task or content is not the one Scaffold completed. Content is compared with the base and tree recorded
-// on the task's PASSED attempt, which is a ledger field, so no receipt is read.
+// This structural check compares the original attempt to Git history. The feature
+// verifier separately authenticates the retained receipt before relying on it.
 import { isDeepStrictEqual as equal } from 'node:util';
 
 const requireValue = (ok, message) => { if (!ok) throw new Error(message); };

@@ -1,5 +1,5 @@
 import { requireFeaturePass, requireRecordedPass, TASK_ISSUER } from '../../lib/verification/recorded-pass.mjs';
-// Verification-only final feature gate. Pi retains selection, design and correction decisions.
+// Verification-only final feature gate. The engine determines progression and the agent designs corrections.
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';

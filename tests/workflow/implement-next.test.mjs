@@ -1,6 +1,7 @@
+import { implementNext } from '../../src/lib/delivery/loop.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { describe, implementNext, parseArgs, taskPrompt } from '../../pi/implement-next/loop.mjs';
+import { describe, parseArgs, taskPrompt } from '../../pi/implement-next/loop.mjs';
 
 const task = id => ({ featureId: 'f', taskId: id, designRef: 'sha256:' + 'a'.repeat(64) });
 
@@ -20,45 +21,44 @@ test('prompt carries identity only and invokes implement-task', () => {
   assert.match(p, /task\.designRef: sha256:/);
 });
 
-test('runs one fresh session per issue until none are eligible', async () => {
-  const queue = [task('a'), task('b')];
+function sequence(...states) {
+  return async () => {
+    const [next, issues, instanceId = 'one'] = states.shift();
+    return {
+      state: { featureId: 'f', designRef: task('a').designRef, instanceId, issues },
+      action: next ? { kind: 'implement-issue', taskId: next } : { kind: 'validate-feature' },
+    };
+  };
+}
+const done = id => ({ id, status: 'completed', checkpoint: 'commit-' + id });
+
+test('one session per issue, stop for final validation', async () => {
   const ran = [];
-  const result = await implementNext({
-    max: Infinity,
-    selectNext: async () => queue.shift() ?? null,
-    runTask: async t => { ran.push(t.taskId); },
-    statusOf: async () => 'completed',
-  });
+  const result = await implementNext({ max: Infinity, runTask: async t => ran.push(t.taskId),
+    inspect: sequence(['a', []], ['b', [done('a')]], [null, [done('a'), done('b')]]) });
   assert.deepEqual(ran, ['a', 'b']);
-  assert.deepEqual(result, { stopped: 'no-eligible-issue', completed: ['a', 'b'] });
-  assert.match(describe(result), /not proof the feature is complete/);
+  assert.deepEqual(result.completed, ran);
+  assert.match(describe(result), /validate-feature/);
 });
 
 test('stops at max', async () => {
-  let n = 0;
-  const result = await implementNext({
-    max: 2, selectNext: async () => task('t' + n++), runTask: async () => {}, statusOf: async () => 'completed',
-  });
+  const result = await implementNext({ max: 1, runTask: async () => {},
+    inspect: sequence(['a', []], ['b', [done('a')]]) });
   assert.equal(result.stopped, 'max-reached');
-  assert.equal(result.completed.length, 2);
+  assert.deepEqual(result.completed, ['a']);
 });
 
-test('stops without advancing when Scaffold does not show the issue completed', async () => {
-  let selects = 0;
-  const result = await implementNext({
-    max: Infinity,
-    selectNext: async () => { selects++; return task('a'); },
-    runTask: async () => {},
-    statusOf: async () => 'blocked',
-  });
-  assert.equal(selects, 1);
-  assert.equal(result.stopped, 'not-completed');
-  assert.equal(result.status, 'blocked');
-  assert.match(describe(result), /Issue a ended blocked/);
+test('no advancement without a persisted checkpoint or across a feature reset', async () => {
+  const run = inspect => implementNext({ max: Infinity, runTask: async () => {}, inspect });
+  for (const status of ['blocked', 'completed']) {
+    const result = await run(sequence(['a', []], ['b', [{ id: 'a', status }]]));
+    assert.equal(result.stopped, 'not-completed');
+    assert.equal(result.status, status === 'completed' ? 'awaiting checkpoint' : status);
+  }
+  await assert.rejects(run(sequence(['a', []], [null, [done('a')], 'new'])), /changed/);
 });
 
-test('a failing child session propagates and nothing is marked completed', async () => {
-  await assert.rejects(implementNext({
-    max: 1, selectNext: async () => task('a'), runTask: async () => { throw new Error('boom'); }, statusOf: async () => 'completed',
-  }), /boom/);
+test('a failing child session propagates', async () => {
+  await assert.rejects(implementNext({ max: 1, inspect: sequence(['a', []]),
+    runTask: async () => { throw new Error('boom'); } }), /boom/);
 });
