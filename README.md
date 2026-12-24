@@ -15,6 +15,9 @@ In Pi, run `/deliver SA-733` to dispatch up to 20 actions, including recovery
 and final checks. Use `--max=N` to change the limit or `--all` to remove it.
 Use `/implement-next SA-733` for a single eligible implementation issue.
 
+Set [DELIVERY_POLICY](docs/delivery-engine.md#delivery-policy) before starting Pi
+to run final checks and recover checkpoints without opening extra agent sessions.
+
 It runs across hosts from one set of tool definitions:
 
 | Host | How | Read |

@@ -31,8 +31,13 @@ export function previewSession({ featureId, state, action }) {
   return sessionFor({ featureId, action, task, recovery });
 }
 
-export function sessionHandlers(startSession) {
+export function sessionHandlers(startSession, branchPolicy) {
   return Object.fromEntries(Object.keys(sessions).map(kind => [
-    kind, input => startSession(sessionFor(input), input.signal),
+    kind, input => {
+      const session = sessionFor(input);
+      if (branchPolicy && session.skill === 'implement-task')
+        session.prompt += '\nUse this checkpoint policy for verified task execution: ' + JSON.stringify(branchPolicy);
+      return startSession(session, input.signal);
+    },
   ]));
 }

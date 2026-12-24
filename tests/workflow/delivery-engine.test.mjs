@@ -9,10 +9,31 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { deliveryState, nextAction } from '../../src/lib/delivery/engine.mjs';
-import { deliveryProgress, inspectDelivery, runDelivery, runDeliverySessions, runImplementation, lastCheckpoint, verifyDelivery, workerStep } from '../../src/delivery.mjs';
+import { enforcePolicy } from '../../src/lib/delivery/policy.mjs';
+import { parseDeliveryPolicy, deliveryProgress, inspectDelivery, runDelivery, runDeliverySessions, runImplementation, lastCheckpoint, verifyDelivery, workerStep } from '../../src/delivery.mjs';
 import { createMcpCaller } from '../../src/lib/host/mcp.mjs';
 import { createValidator, deliveryTools } from '../../src/registry.mjs';
+import { conductorFixture } from '../helpers/conductor-executables.mjs';
 import { fixture, integration } from '../helpers/feature-fixture.mjs';
+
+const policy = {
+  approval: 'required', maxRetries: 1, maxRecoveries: 2, defaultBranch: 'main', protectedBranches: [],
+  buildCommand: ['build'], testCommand: ['test'], testSuccessPattern: '12 tests passed',
+};
+
+test('policy fails closed and bounds recovery and receipt-based retries', () => {
+  assert.equal(parseDeliveryPolicy(undefined), undefined);
+  assert.deepEqual(parseDeliveryPolicy(JSON.stringify(policy)), policy);
+  for (const patch of [{ approval: 'skip' }, { buildCommand: [] }, { testCommand: [''] },
+    { testSuccessPattern: ' ' }, { maxRetries: -1 }, { maxRecoveries: 65536 }, { unknown: true }])
+    assert.throws(() => parseDeliveryPolicy(JSON.stringify({ ...policy, ...patch })), /Invalid DELIVERY_POLICY/);
+  const resume = enforcePolicy(policy, { 'resume-issue': () => true })['resume-issue'];
+  assert.throws(() => resume({ binding: { branch: 'main' } }), /protects/);
+  assert.throws(() => resume({ recovery: { kind: 'retry', consumed: 2 } }), /retry limit/);
+  assert.equal(resume({ recovery: { kind: 'retry', consumed: 1 } }), true);
+  assert.equal(resume({}), true);
+  assert.throws(() => resume({}), /recovery limit/);
+});
 
 const feature = {
   id: 'F', workflow: { phase: 'implement', instance_id: 'one' },
@@ -146,6 +167,16 @@ test('checkpoint diagnostics survive an interrupted second checkpoint', integrat
   });
   assert.deepEqual(pending, paused);
   assert.equal((await inspectDelivery(f.dir, 'F5')).action.kind, 'checkpoint');
+  const conductor = join(f.dir, '..', 'conductor.mjs');
+  await writeFile(conductor, '#!/usr/bin/env node\n' + conductorFixture, { mode: 0o755 });
+  const previous = process.env.CONDUCTOR_BIN;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CONDUCTOR_BIN;
+    else process.env.CONDUCTOR_BIN = previous;
+  });
+  process.env.CONDUCTOR_BIN = conductor;
+  const result = await runDeliverySessions(f.dir, 'F5', { policy, max: 1, startSession: assert.fail });
+  assert.deepEqual(result.completed, ['parent'], JSON.stringify(result));
 });
 
 test('verification rejects late branch, worktree and index changes', integration, async t => {
@@ -202,7 +233,7 @@ test('production sessions reach native checks and authenticated completion', int
   const { buildCommand, testCommand, testSuccessPattern } = f.args();
   const calls = [];
   const outcome = await runDeliverySessions(f.dir, 'F5', {
-    checks: { buildCommand, testCommand, testSuccessPattern },
+    policy: { ...policy, buildCommand, testCommand, testSuccessPattern },
     startSession: async ({ skill, task, prompt }) => {
       assert.ok(prompt.startsWith('/skill:' + skill + ' '));
       calls.push(task?.taskId ?? skill);
@@ -212,6 +243,7 @@ test('production sessions reach native checks and authenticated completion', int
         await approveFeatureDirection({ featureId: 'F5' }, { directory: f.dir }, { confirm: async () => true });
       } else {
         assert.equal(skill, 'implement-task');
+        assert.match(prompt, /checkpoint policy/);
         await f.finish(task.taskId, task.taskId === 'F5');
       }
     },
@@ -220,6 +252,27 @@ test('production sessions reach native checks and authenticated completion', int
   assert.equal(outcome.result.status, 'checked');
   assert.equal(outcome.result.head, f.g('rev-parse', 'HEAD'));
   assert.deepEqual(calls, ['init-feature', 'one', 'F5']);
+  const stale = await runDeliverySessions(f.dir, 'F5', { policy, startSession: assert.fail });
+  assert.equal(stale.kind, 'failed');
+  assert.match(stale.message, /Retained checks differ/);
+});
+
+test('Pi reads operator policy before starting a session', integration, async t => {
+  const f = await fixture(t);
+  const { default: extension } = await import('../../pi/implement-next/index.ts');
+  const commands = new Map();
+  extension({ registerCommand: (name, command) => commands.set(name, command) });
+  const previous = process.env.DELIVERY_POLICY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DELIVERY_POLICY;
+    else process.env.DELIVERY_POLICY = previous;
+  });
+  process.env.DELIVERY_POLICY = JSON.stringify({ ...policy, protectedBranches: ['feature/test'] });
+  const messages = [];
+  await commands.get('deliver').handler('F5', {
+    cwd: f.dir, ui: { notify: message => messages.push(message) }, newSession: assert.fail,
+  });
+  assert.match(messages.join(' '), /protects this branch/);
 });
 
 test('Pi deliver uses replacement sessions and stops at a human boundary', integration, async t => {

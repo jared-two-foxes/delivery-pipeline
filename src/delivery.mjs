@@ -4,9 +4,12 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { deliveryState, nextAction } from './lib/delivery/engine.mjs';
 import { authorizedFeatureChecks } from './tools/feature-validation/tools.mjs';
 import { finalizeVerifiedTask } from './tools/execution-recovery/checkpoint-recovery.mjs';
+import { deliveryPolicy, enforcePolicy } from './lib/delivery/policy.mjs';
+export { parseDeliveryPolicy } from './lib/delivery/policy.mjs';
 import { previewSession, sessionHandlers } from './lib/delivery/sessions.mjs';
 import { withInflightAttempt } from './lib/delivery/recovery.mjs';
 import { verifyWorkspace } from './lib/delivery/workspace.mjs';
+import { planFor } from './lib/verification/feature.mjs';
 import { requireFeaturePass } from './lib/verification/recorded-pass.mjs';
 import { readEvidence, readFeatureEvidence } from './lib/evidence/store.mjs';
 import { retainedDecisions } from './lib/evidence/operator-decisions.mjs';
@@ -47,7 +50,7 @@ export async function inspectDelivery(cwd, featureId, { signal, question } = {})
 /**
  * @returns {Promise<import('./lib/delivery/contract.mjs').DeliveryResult>}
  */
-export async function verifyDelivery(cwd, { ticket, branch, baseline }, expectedState) {
+export async function verifyDelivery(cwd, { ticket, branch, baseline, policy }, expectedState) {
   const repository = root(cwd);
   const head = git(repository, ['rev-parse', 'HEAD']);
   requireValue(head !== baseline, 'Delivery incomplete for ' + ticket +
@@ -65,6 +68,14 @@ export async function verifyDelivery(cwd, { ticket, branch, baseline }, expected
     const evidence = finished.result.reference;
     const record = await readFeatureEvidence(repository, evidence, { featureId: ticket });
     requireFeaturePass(feature, finished, record);
+    if (policy !== undefined) {
+      const approved = deliveryPolicy(policy);
+      requireValue(![approved.defaultBranch, ...approved.protectedBranches].includes(branch),
+        'Delivery policy protects this branch');
+      const expected = planFor({ ...approved, featureId: ticket, designRef: feature.design_ref,
+        branch, featureBaseRef: baseline, headRef: head }, { review: false });
+      requireValue(equal(expected.checks, record.plan.checks), 'Retained checks differ from delivery policy');
+    }
     const pre = await featurePreconditions(repository, {
       featureId: ticket, designRef: feature.design_ref, featureBaseRef: baseline, headRef: head, branch,
     });
@@ -135,31 +146,48 @@ export async function acknowledgedDecisions(cwd, scope, references) {
   return retainedDecisions(cwd, await scaffoldFeatureOrNull(cwd, scope.ticket), scope, references);
 }
 
-function verifier(cwd, ticket) {
-  return state => verifyDelivery(cwd, { ticket, branch: state.branch, baseline: state.baseline }, state);
+function verifier(cwd, ticket, policy) {
+  return state => verifyDelivery(cwd, { ticket, branch: state.branch, baseline: state.baseline, policy }, state);
 }
 
 // Only explicit host handlers can perform work. Verification stays engine-owned.
-export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question, retryFrom, scope } = {}) {
+export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question, retryFrom, scope, policy } = {}) {
+  if (policy !== undefined) {
+    policy = deliveryPolicy(policy);
+    handlers = enforcePolicy(policy, handlers);
+  }
   return dispatchDelivery({
     handlers, max, signal, retryFrom,
     inspect: async () => {
       const snapshot = await inspectDelivery(cwd, featureId, { signal, question });
+      if (policy) {
+        const branch = git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+        requireValue(!snapshot.state || snapshot.state.branch === branch, 'Delivery checkout changed branch');
+        requireValue(![policy.defaultBranch, ...policy.protectedBranches].includes(branch),
+          'Delivery policy protects this branch');
+      }
       if (scope) requireValue(scope.ticket === featureId && snapshot.state?.branch === scope.branch &&
         snapshot.state.baseline === scope.baseline &&
         git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']) === scope.branch,
       'Delivery checkout does not match the requested worker scope');
       return snapshot;
     },
-    verify: verifier(cwd, featureId),
+    verify: verifier(cwd, featureId, policy),
   });
 }
 
 // Shared adapter for Pi commands and worker subprocesses. A worker starts
 // with a prepared feature and must never initialize a replacement graph.
-export function runDeliverySessions(cwd, featureId, { startSession, scope, max = 20, signal, question, retryFrom, checks, branchPolicy }) {
+export function runDeliverySessions(cwd, featureId, { startSession, scope, max = 20, signal, question, retryFrom, checks, branchPolicy, policy }) {
   requireValue(typeof startSession === 'function' && featureId, 'A feature ID and session host are required');
-  const handlers = sessionHandlers(startSession);
+  if (policy !== undefined) {
+    requireValue(!checks && !branchPolicy, 'Use a single delivery policy');
+    policy = deliveryPolicy(policy);
+    const { buildCommand, testCommand, testSuccessPattern, defaultBranch, protectedBranches } = policy;
+    checks = { buildCommand, testCommand, testSuccessPattern };
+    branchPolicy = { defaultBranch, protectedBranches };
+  }
+  const handlers = sessionHandlers(startSession, branchPolicy);
   if (scope) delete handlers['prepare-design'];
   // Only an embedding host can supply approved commands and protection policy.
   // Always take identity and history from the inspected feature.
@@ -175,5 +203,5 @@ export function runDeliverySessions(cwd, featureId, { startSession, scope, max =
     }, { directory: cwd, abort: signal });
     requireValue(outcome.ok, outcome.message ?? 'Checkpoint recovery failed');
   };
-  return runDelivery(cwd, featureId, { handlers, scope, max, signal, question, retryFrom });
+  return runDelivery(cwd, featureId, { handlers, scope, policy, max, signal, question, retryFrom });
 }
