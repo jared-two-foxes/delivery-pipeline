@@ -250,6 +250,43 @@ a replacement feature during execution. Preparation and review feedback
 precede the loop. The worker owns question transport and process timeouts.
 It verifies again immediately before packaging the Git bundle.
 
+## Delivery policy
+
+An operator can start Pi with `DELIVERY_POLICY` set to the JSON below.
+The daemon takes the same object under `delivery` in submitted job config.
+Embedders pass it as `policy` to `runDeliverySessions` instead of the individual
+`checks` and `branchPolicy` options. Choose commands and a literal marker
+specific to the repository. Keep secrets out of this object.
+
+```json
+{
+  "approval": "required",
+  "defaultBranch": "main",
+  "protectedBranches": ["release"],
+  "buildCommand": ["cargo", "build", "--locked"],
+  "testCommand": ["cargo", "test", "--locked"],
+  "testSuccessPattern": "test checkout_rejects_expired_token ... ok",
+  "maxRetries": 0,
+  "maxRecoveries": 2
+}
+```
+
+All fields are required. Unknown fields or malformed settings stop the run.
+Approval is mandatory. The engine rejects the default and protected branches.
+Implementation sessions get the checkpoint settings for the normal reviewed
+commit. Pending checkpoints use the authenticated finalization tool directly.
+The engine runs final build and test commands without a new session, and checks
+the retained plan again before returning a result. Changed commands or markers
+require fresh validation. An existing pass with a different plan stops delivery.
+
+Both limits are integers from 0 to 65535. With `maxRetries: 1`, a blocked
+first attempt can be retried only with its exact `--retry-from` reference.
+Each invocation can consume one such reference. `maxRecoveries` limits the
+combined number of resume, interrupted attempt and interrupted validation
+sessions per invocation. These limits govern engine dispatch. They do not
+reset Scaffold history or grant permissions inside a session. Direct checkpoint
+finalization does not consume a recovery session.
+
 ## Supporting applications after integration
 
 | Component | Current responsibility | Recommendation |

@@ -31,8 +31,19 @@ export function previewSession({ featureId, state, action }) {
   return sessionFor({ featureId, action, task, recovery });
 }
 
-export function sessionHandlers(startSession) {
+export function sessionHandlers(startSession, branchPolicy, checks) {
   return Object.fromEntries(Object.keys(sessions).map(kind => [
-    kind, input => startSession(sessionFor(input), input.signal),
+    kind, input => {
+      const session = sessionFor(input);
+      if (branchPolicy && session.skill === 'implement-task')
+        session.prompt += '\nUse this checkpoint policy for verified task execution: ' + JSON.stringify(branchPolicy);
+      if (checks && kind === 'recover-validation') {
+        const { buildCommand, testCommand, testSuccessPattern, integrationChecks, checkTimeoutMs } = checks;
+        session.prompt += '\nUse these operator-approved checks when recovering this gate. ' +
+          'Inspect the attempt first. This plan does not authorize a retry.\n' +
+          JSON.stringify({ buildCommand, testCommand, testSuccessPattern, integrationChecks, checkTimeoutMs });
+      }
+      return startSession(session, input.signal);
+    },
   ]));
 }

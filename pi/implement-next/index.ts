@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { runDeliverySessions, runImplementation } from "../../src/delivery.mjs";
+import { parseDeliveryPolicy, runDeliverySessions, runImplementation } from "../../src/delivery.mjs";
 import { describe, parseArgs, taskPrompt } from "./loop.mjs";
 
 export default function (pi: ExtensionAPI) {
@@ -25,7 +25,10 @@ export default function (pi: ExtensionAPI) {
         try {
           const options = parseArgs(args, name);
           const result = name === "deliver"
-            ? await runDeliverySessions(ctx.cwd, options.featureId, { max: options.max, retryFrom: options.retryFrom, startSession })
+            ? await runDeliverySessions(ctx.cwd, options.featureId, {
+                policy: parseDeliveryPolicy(process.env.DELIVERY_POLICY),
+                max: options.max, retryFrom: options.retryFrom, startSession,
+              })
             : await runImplementation(ctx.cwd, {
                 ...options, runTask: (task: any) => startSession({ prompt: taskPrompt(task) }),
               });
