@@ -46,6 +46,7 @@ export async function decideStep({ state, action }, {
  * @typedef {ReturnType<typeof import('./engine.mjs').deliveryState>} State
  * @typedef {(input:{action:import('./contract.mjs').DeliveryAction, featureId:string,
  *   task?:import('./contract.mjs').Task, recovery?:import('./recovery.mjs').Recovery,
+ *   binding?:{branch:string, featureBaseRef:string, headRef:string, designRef:string},
  *   signal?:AbortSignal})=>Promise<void|{cancelled:boolean}|{question:string}>} Handler
  * @param {{inspect:()=>Promise<{featureId?:string, state:State|null,
  *   action:import('./contract.mjs').DeliveryAction}>, handlers:Record<string, Handler>, retryFrom?:string,
@@ -91,6 +92,8 @@ export async function dispatchDelivery({ inspect, handlers, max, signal, verify,
       seen.add(key);
       stage = 'execute';
       const session = await decision.handler({ featureId, action: { ...action },
+        binding: state && { branch: state.branch, featureBaseRef: state.baseline,
+          headRef: state.head, designRef: state.designRef },
         task: task && { ...task }, recovery, signal });
       if (session && typeof session === 'object' && 'cancelled' in session && session.cancelled)
         return { kind: 'interrupted', reason: 'cancelled', task, completed };

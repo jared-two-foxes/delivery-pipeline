@@ -2,17 +2,21 @@
 
 const USAGE = "Usage: /implement-next [feature-id] [--max=N | --all]";
 
-/** @returns {{featureId?: string, max: number}} */
-export function parseArgs(args) {
-  let featureId;
-  let max = 1;
+/** @returns {{featureId?: string, max: number, retryFrom?: string}} */
+export function parseArgs(args, name = "implement-next") {
+  let featureId, retryFrom;
+  const full = name === "deliver";
+  const usage = full ? "Usage: /deliver feature-id [--max=N | --all] [--retry-from=sha256:…]" : USAGE;
+  let max = full ? 20 : 1;
   for (const word of String(args ?? "").trim().split(/\s+/).filter(Boolean)) {
     if (word === "--all") max = Infinity;
-    else if (/^--max=\d+$/.test(word) && Number(word.slice(6)) >= 1) max = Number(word.slice(6));
+    else if (/^--max=\d+$/.test(word) && Number.isSafeInteger(Number(word.slice(6))) && Number(word.slice(6)) >= 1) max = Number(word.slice(6));
+    else if (full && !retryFrom && /^--retry-from=sha256:[0-9a-f]{64}$/.test(word)) retryFrom = word.slice(13);
     else if (!word.startsWith("-") && featureId === undefined) featureId = word;
-    else throw new Error(USAGE);
+    else throw new Error(usage);
   }
-  return { featureId, max };
+  if (full && !featureId) throw new Error(usage);
+  return { featureId, max, ...(retryFrom && { retryFrom }) };
 }
 
 /** The prompt a fresh session receives. Identity only: design and criteria live in Scaffold. */
@@ -34,7 +38,7 @@ export function taskPrompt({ featureId, taskId, designRef }) {
 export function describe(result) {
   const done = result.completed.length ? `Completed: ${result.completed.join(", ")}. ` : "";
   switch (result.kind) {
-    case "complete": return done + "Delivery verified.";
+    case "complete": return done + `Delivery ${result.result.status} at ${result.result.head}.`;
     case "limit": return done + "Stopped at the requested limit.";
     case "failed": return done + `Delivery failed during ${result.stage}. ${result.message}`;
     case "blocked": return done + `Delivery blocked (${result.action.reason}).`;

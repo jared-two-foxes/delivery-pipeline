@@ -1,7 +1,7 @@
 ---
 name: feature-delivery
 description: >
-  Orchestrate multi-task implementation of an initialized, approved Scaffold
+  Guide implementation of an initialized, approved Scaffold
   feature, using implement-task for issues and a final mechanical build/test gate.
 ---
 
@@ -37,9 +37,9 @@ direction approval before any new work on the recreated instance.
 
 
 
-This skill orchestrates multi-task delivery of a prepared feature.
+The Delivery Engine coordinates work on a prepared feature.
 Use `init-feature` to create or finish the approved Scaffold graph and
-`design` for a standalone engineering contract. Use `delivery_next` with `featureId` on entry and after each transition.
+`design` for a standalone engineering contract. Interactive hosts use `delivery_next` with `featureId` on entry and after each transition.
 It reports one action without reserving work. The agent chooses the design,
 corrections and implementation within that action.
 `implement-task` owns each task's execution and checkpoint loop.
@@ -71,29 +71,22 @@ without reinitializing or requesting another approval. If the graph is still
 in Design, or feature approval is missing, delegate to `init-feature`
 to finish preparation; never claim a null selection means completion.
 
-This skill owns the **multi-task implementation loop** and the final mechanical
-build/test gate only. Preparation is separate from execution: `init-feature`
+The engine selects each action. This skill guides the final mechanical
+build/test gate and feature-level corrections. `init-feature`
 does not apply code or start tasks, and `feature-delivery` must not execute
 before verified `design-finish`. Reuse the single retained direction grant
 through task checkpointing, recovery and the final checks.
 
 ## 2. Implement upward and process discoveries
 
-Follow the returned action. Never infer success from silence or a missing selection.
+For an **Engine dispatch**, perform only the assigned action and stop. The
+engine owns progression. For interactive use request `delivery_next` with
+`includeSession: true` and follow the returned session for one action. If no
+session is available, surface the blocker, question, approval or recovery
+decision. Never infer success from a missing selection. Only `complete`
+carries authenticated current evidence. Prior acceptance does not authorize
+publication or supersede review feedback.
 
-- `prepare-design` or `await-approval` returns to preparation. A missing feature may
-  have been closed. Follow the reset safeguards above before initializing.
-- `implement-issue` names one eligible task. Retrieve its scoped `issue` and inspect source.
-- `resume-issue`, `recover-attempt` or `checkpoint` requires inspection of current
-  task state and retained evidence before continuing. Resume a suspended issue
-  only after its prerequisites. Never reapply operations to recover a checkpoint.
-- `recover-validation` requires inspecting the interrupted validation and its receipts.
-- `validate-feature` starts the final gate below. `blocked` requires diagnosis and
-  correction of the reported reason. Never blindly retry a failed validation.
-- `complete` reports the authenticated current result. `accepted` reports prior
-  sign-off. Neither authorizes publication or supersedes new review feedback.
-- Stop for a required human decision. Deliver the question through the host's
-  input mechanism. A returned answer is scoped to its original question.
 Do not redo design approvals or request execution confirmation. On the first attempt,
 the adapter assembles persisted issue acceptance criteria, constraints and the complete
 approved design into versioned review context. Supply only additional applicable
@@ -143,8 +136,8 @@ runs checks and independent review, records authentic completion and commits
 the exact reviewed tree. One invocation of the native tool is one attempt,
 not an entire task or a feature.
 
-On `stage: COMMITTED`, inspect the returned `nextBaseRef` and call
-`delivery_next` again. Do not repeat completion/checkpoint operations. When the
+On `stage: COMMITTED`, inspect the returned `nextBaseRef` and return control to the engine.
+Interactive callers may inspect `delivery_next` again. Do not repeat completion/checkpoint operations. When the
 task skill returns an unresolved blocker, missing dependency, oversized scope
 or NEEDS_DESIGN requiring graph changes, stop task execution and use the
 discovery exit hatch above: suspend with evidence, design/decompose remaining

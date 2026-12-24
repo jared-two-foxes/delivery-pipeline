@@ -52,9 +52,10 @@ flowchart LR
     H[Host] --> E[Inspect delivery]
     E --> S[Scaffold snapshot and selection]
     S --> A[Next action]
-    A --> H
-    H --> T[Authorized tool or agent session]
-    T --> S
+    A --> D{Dispatch}
+    D -->|Stop or handoff| H
+    D -->|Registered handler| T[Authorized tool or agent session]
+    T --> E
     A --> V[Verify current result]
     V --> R[Bound delivery result]
 ```
@@ -95,8 +96,7 @@ The [bounded loop](../src/lib/delivery/loop.mjs) used by Pi runs one fresh
 session per eligible issue. After each session it checks the same feature
 instance and design and requires a checkpoint. It stops at the requested
 limit or the first action needing another capability. Agent prose cannot
-advance this loop. CLI and MCP return one action per request. The worker asks
-for a preparation or implementation skill and verifies separately. Pending
+advance this loop. CLI and MCP return one action per request. The worker runs prepared features through the session adapter and verifies separately. Pending
 operator decisions or review feedback force an execution pass even when an
 earlier result exists. A closed feature is never automatically recreated by
 the engine.
@@ -178,9 +178,10 @@ remain in the existing delivery tools.
 
 | Host | Entry point | Execution boundary |
 | --- | --- | --- |
-| Pi command | `runImplementation(cwd, { featureId, max, runTask, signal })` | The engine discovers a sole feature when the ID is omitted. Pi starts one fresh session per selected issue. |
+| Pi full delivery and worker | `runDeliverySessions` | One skill session per action, with native checks or checkpoint recovery when a trusted host supplies policy. |
+| Pi issue command | `runImplementation(cwd, { featureId, max, runTask, signal })` | The engine discovers a sole feature when the ID is omitted. Pi starts one fresh session per selected issue. |
 | CLI and MCP | `delivery_next` via `deliveryProgress` | Read one decision and verify any completion candidate. The caller invokes native tools separately. |
-| Daemon worker | `workerStep` followed by `verifyDelivery` | The worker runs the requested skill in its own process. Revision feedback and outstanding decisions take precedence over a retained pass. |
+| Daemon preflight and packaging | `workerStep` followed by `verifyDelivery` | The worker runs the requested skill in its own process. Revision feedback and outstanding decisions take precedence over a retained pass. |
 | Embedded host | `runDelivery` | Explicit handlers execute in the bounded loop. |
 
 Single-step calls supply no action handlers. The CLI and MCP expose the same
@@ -214,3 +215,54 @@ reconciliation the run stops with the question and any confirmed checkpoints.
 The host retains and surfaces the question. Pass it as `question` while pending,
 record the answer through the existing operator decision mechanism, then
 resume without the pending question. Clearing a question grants no approval.
+
+
+## Production session hosts
+
+`/deliver FEATURE [--max=N | --all] [--retry-from=sha256:…]` uses the same
+[session assignments](../src/lib/delivery/sessions.mjs) as the worker. The
+default is 20 actions. A fresh Pi session receives one skill, its objective
+and the selected identifiers. For example, a two-issue graph may use two
+`implement-task` sessions followed by a `feature-delivery` session for checks.
+The engine inspects persistent state between sessions. A session returning
+normally cannot establish completion. Answer open questions in the host and
+retain the decision before resuming. Inspect a blocked attempt before explicitly
+choosing its current reference. A stale retry reference stops the run.
+
+Interactive CLI and MCP clients can request the same assignment with
+`delivery_next` and `includeSession: true`. The optional `session` contains
+a skill, prompt, action and applicable task and recovery references. An
+unresolved approval, blocked action, retry decision or completed delivery
+produces no session. The client invokes native tools with its own permissions.
+
+Embedding hosts call `runDeliverySessions(cwd, featureId, options)` with a
+`startSession(session, signal)` callback. The callback may return a question
+or cancellation. An optional trusted `checks` plan (build and test argv,
+testSuccessPattern and optional integration checks) routes the final gate
+directly through the authorized mechanical check implementation. Supplying
+`branchPolicy` with the actual defaultBranch and protectedBranches enables
+direct checkpoint recovery. Without those inputs the corresponding session
+uses the existing native tools and must stop if required policy is unavailable.
+Never infer commands or branch policy from untrusted ticket text.
+
+The worker supplies a ticket, branch and baseline scope. It cannot create
+a replacement feature during execution. Preparation and review feedback
+precede the loop. The worker owns question transport and process timeouts.
+It verifies again immediately before packaging the Git bundle.
+
+## Supporting applications after integration
+
+| Component | Current responsibility | Recommendation |
+| --- | --- | --- |
+| Scaffold | Persist feature identity, design, selection, attempts and validation history | Keep the ledger and eligibility rules here. Session prompts and retry choices belong in delivery-pipeline. |
+| Conductor | Execute serialized command plans and return structured results used in receipts | Keep the adapter. Measure process startup and output handling against actual build and review times before changing runners. |
+| Executor | Apply the declared source operations and report completion counts | Keep the operation boundary. Evaluate replacement separately from command execution. |
+
+[Command execution](../src/lib/commands/workflow.mjs) still decodes the runner
+response. [Receipt authentication](../src/lib/verification/workflow.mjs)
+reconstructs the workflow and checks runner and executor contracts. The engine
+owns the final decision, but changing either result format can invalidate old
+evidence. Before replacing a runner, replay saved successful, failed and
+interrupted fixtures through both readers and compare decisions. For Executor,
+also compare exact Git trees, staging and partial failure behavior. No performance
+claim or removal follows from the session refactor alone.
