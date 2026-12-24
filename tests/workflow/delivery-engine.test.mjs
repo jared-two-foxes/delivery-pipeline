@@ -228,6 +228,40 @@ test('Pi cancellation precedes discovery and explicit feature inspection', async
   }
 });
 
+test('validation recovery receives trusted checks before any receipt is retained', integration, async t => {
+  const f = await fixture(t);
+  await f.add('one');
+  await f.finish('one');
+  const sessions = [];
+  const { buildCommand, testCommand, testSuccessPattern } = policy;
+  const checks = { buildCommand, testCommand, testSuccessPattern };
+  const result = await f.checks(checks, {
+    interrupt: async stage => {
+      if (stage !== 'beforeChecks') return;
+      for (const options of [{ policy }, { checks }, {}]) {
+        await runDeliverySessions(f.dir, 'F5', {
+          ...options,
+          startSession: async session => {
+            sessions.push(session);
+            return { cancelled: true };
+          },
+        });
+      }
+      throw new Error('Stop before retaining validation evidence');
+    },
+  });
+  assert.equal(result.status, 'BLOCKED');
+  assert.equal(sessions.length, 3);
+  const [trusted, embedded, fallback] = sessions;
+  assert.equal(trusted.action.kind, 'recover-validation');
+  assert.equal(trusted.recovery.kind, 'validation');
+  assert.match(trusted.prompt, /inspect_feature_validation/);
+  const plan = JSON.stringify(checks);
+  assert.ok(embedded.prompt.includes(plan));
+  assert.ok(trusted.prompt.includes(plan));
+  assert.ok(!fallback.prompt.includes(plan));
+});
+
 test('production sessions reach native checks and authenticated completion', integration, async t => {
   const f = await fixture(t);
   const { buildCommand, testCommand, testSuccessPattern } = f.args();

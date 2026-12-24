@@ -187,7 +187,7 @@ export function runDeliverySessions(cwd, featureId, { startSession, scope, max =
     checks = { buildCommand, testCommand, testSuccessPattern };
     branchPolicy = { defaultBranch, protectedBranches };
   }
-  const handlers = sessionHandlers(startSession, branchPolicy);
+  const handlers = sessionHandlers(startSession, branchPolicy, checks);
   if (scope) delete handlers['prepare-design'];
   // Only an embedding host can supply approved commands and protection policy.
   // Always take identity and history from the inspected feature.
