@@ -1,3 +1,6 @@
+import { executionContext } from './lib/delivery/context.mjs';
+import { timed } from './lib/delivery/metrics.mjs';
+import { latestIssueAttempt } from './lib/verification/issue-handoff.mjs';
 import { decideStep, dispatchDelivery, implementNext } from './lib/delivery/loop.mjs';
 // Public delivery API. Consumers need no ledger or receipt parsers.
 import { isDeepStrictEqual as equal } from 'node:util';
@@ -22,7 +25,7 @@ const root = cwd => git(cwd, ['rev-parse', '--show-toplevel']);
 const matches = (feature, scope) => feature?.id === scope.ticket &&
   feature.branch === scope.branch && feature.base === scope.baseline;
 
-export async function inspectDelivery(cwd, featureId, { signal, question } = {}) {
+export async function inspectDelivery(cwd, featureId, { signal, question, includeSession } = {}) {
   signal?.throwIfAborted();
   const repository = root(cwd);
   const feature = await scaffoldFeatureOrNull(repository, featureId);
@@ -32,6 +35,7 @@ export async function inspectDelivery(cwd, featureId, { signal, question } = {})
     requireValue(equal(feature, await scaffoldFeatureOrNull(repository, featureId)),
       'Delivery state changed during recovery inspection. Inspect again.');
   }
+  let capsule;
   let action = nextAction(state, { question });
   if (action.kind === 'select-issue') {
     const selected = await scaffoldTasks({ operation: 'select', feature_id: featureId },
@@ -39,12 +43,33 @@ export async function inspectDelivery(cwd, featureId, { signal, question } = {})
     requireValue(selected.ok, selected.message);
     requireValue(equal(feature, await scaffoldFeatureOrNull(repository, featureId)),
       'Delivery state changed during selection. Inspect again.');
-    state = { ...state, selectedId: selected.data.context?.issue.id ?? null };
+    capsule = selected.data.context;
+    state = { ...state, selectedId: capsule?.issue.id ?? null };
     action = nextAction(state);
     if (action.kind === 'select-issue') throw new Error('Issue selection did not yield a decision');
   }
   signal?.throwIfAborted();
-  return { schema: 'delivery.progress/v1', featureId, state, action };
+  const snapshot = { schema: 'delivery.progress/v1', featureId, state, action };
+  if (!includeSession || ['blocked', 'request-input', 'await-approval', 'accepted', 'verify-result'].includes(action.kind)) return snapshot;
+  // Reuse Scaffold's selection response. Only active issues need a separate scoped read.
+  const context = await timed('stages', 'context', async () => {
+    const issue = state?.issues.find(item => item.id === action.taskId);
+    let previous;
+    if (issue && !capsule) {
+      const scoped = await scaffoldTasks({ operation: 'issue', feature_id: featureId, task_id: issue.id },
+        { directory: repository, abort: signal });
+      requireValue(scoped.ok, scoped.message);
+      capsule = scoped.data.context;
+      if (issue.receipt && !issue.inflight && !issue.passed) {
+        previous = await latestIssueAttempt(repository, { featureId, taskId: issue.id, designRef: state.designRef });
+      }
+      requireValue(equal(feature, await scaffoldFeatureOrNull(repository, featureId)),
+        'Delivery changed during context preparation');
+    }
+    signal?.throwIfAborted();
+    return executionContext(state, action, capsule, previous);
+  });
+  return { ...snapshot, context };
 }
 
 /**
@@ -90,8 +115,8 @@ export async function verifyDelivery(cwd, { ticket, branch, baseline, policy }, 
 
 // Hosts that run sessions outside this process receive a single decision.
 // No caller-supplied handlers may run through a read-only adapter.
-async function hostStep(cwd, featureId, { signal, question } = {}, verify = undefined) {
-  const snapshot = await inspectDelivery(cwd, featureId, { signal, question });
+async function hostStep(cwd, featureId, { signal, question, includeSession } = {}, verify = undefined) {
+  const snapshot = await inspectDelivery(cwd, featureId, { signal, question, includeSession });
   const outcome = await decideStep(snapshot, { verify, signal });
   if (outcome.kind === 'complete')
     return { ...snapshot, action: { kind: 'complete', result: outcome.result } };
@@ -100,14 +125,14 @@ async function hostStep(cwd, featureId, { signal, question } = {}, verify = unde
 }
 
 export async function deliveryProgress(cwd, featureId, options = {}) {
-  const { schema, state, action } = await hostStep(cwd, featureId, options, verifier(cwd, featureId));
-  const session = options.includeSession && previewSession({ featureId, state, action });
+  const { schema, state, action, context } = await hostStep(cwd, featureId, options, verifier(cwd, featureId));
+  const session = options.includeSession && previewSession({ featureId, state, action, context });
   return { schema, featureId, ...(session ? { session } : {}), instanceId: state?.instanceId,
     designRef: state?.designRef, revision: state?.revision, action };
 }
 
 // Pi owns fresh sessions. Feature discovery and ledger reads stay in delivery.
-export async function runImplementation(cwd, { featureId, max = 1, runTask, signal }) {
+export async function runImplementation(cwd, { featureId, max = 1, runTask, signal, onMetrics }) {
   if (signal?.aborted) return { kind: 'interrupted', reason: 'cancelled', completed: [] };
   if (featureId === undefined) {
     const features = await scaffoldFeatures(root(cwd));
@@ -117,7 +142,7 @@ export async function runImplementation(cwd, { featureId, max = 1, runTask, sign
       : 'No open Scaffold feature');
     featureId = ids[0];
   }
-  return implementNext({ inspect: () => inspectDelivery(cwd, featureId, { signal }), max, runTask, signal });
+  return implementNext({ inspect: () => inspectDelivery(cwd, featureId, { signal, includeSession: true }), max, runTask, signal, onMetrics });
 }
 
 export async function workerStep(cwd, scope, { revision = false } = {}) {
@@ -151,15 +176,15 @@ function verifier(cwd, ticket, policy) {
 }
 
 // Only explicit host handlers can perform work. Verification stays engine-owned.
-export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question, retryFrom, scope, policy } = {}) {
+export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question, retryFrom, scope, policy, includeSession = false, onMetrics } = {}) {
   if (policy !== undefined) {
     policy = deliveryPolicy(policy);
     handlers = enforcePolicy(policy, handlers);
   }
   return dispatchDelivery({
-    handlers, max, signal, retryFrom,
+    handlers, max, signal, retryFrom, onMetrics,
     inspect: async () => {
-      const snapshot = await inspectDelivery(cwd, featureId, { signal, question });
+      const snapshot = await inspectDelivery(cwd, featureId, { signal, question, includeSession });
       if (policy) {
         const branch = git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
         requireValue(!snapshot.state || snapshot.state.branch === branch, 'Delivery checkout changed branch');
@@ -178,7 +203,7 @@ export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, qu
 
 // Shared adapter for Pi commands and worker subprocesses. A worker starts
 // with a prepared feature and must never initialize a replacement graph.
-export function runDeliverySessions(cwd, featureId, { startSession, scope, max = 20, signal, question, retryFrom, checks, branchPolicy, policy }) {
+export function runDeliverySessions(cwd, featureId, { startSession, scope, max = 20, signal, question, retryFrom, checks, branchPolicy, policy, onMetrics }) {
   requireValue(typeof startSession === 'function' && featureId, 'A feature ID and session host are required');
   if (policy !== undefined) {
     requireValue(!checks && !branchPolicy, 'Use a single delivery policy');
@@ -203,5 +228,5 @@ export function runDeliverySessions(cwd, featureId, { startSession, scope, max =
     }, { directory: cwd, abort: signal });
     requireValue(outcome.ok, outcome.message ?? 'Checkpoint recovery failed');
   };
-  return runDelivery(cwd, featureId, { handlers, scope, policy, max, signal, question, retryFrom });
+  return runDelivery(cwd, featureId, { handlers, scope, policy, max, signal, question, retryFrom, includeSession: true, onMetrics });
 }

@@ -2,7 +2,7 @@
 /**
  * @typedef {{featureId:string, taskId:string, designRef:string}} Task
  * @typedef {{kind:'request-input', question:string} | {kind:'await-approval'}} HumanAction
- * @typedef {{kind:'blocked', reason:string, taskId?:string}} BlockedAction
+ * @typedef {{kind:'blocked', reason:string, taskId?:string, cause?:'blocked'|'needs-design'}} BlockedAction
  * @typedef {{kind:'prepare-design', reason:'missing-feature'|'unfinished-design'} |
  *   {kind:'implement-issue'|'checkpoint'|'resume-issue'|'recover-attempt', taskId:string} |
  *   {kind:'recover-validation'|'validate-feature'|'verify-result'|'accepted'}} DeliveryActionWithoutStops

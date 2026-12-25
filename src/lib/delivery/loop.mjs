@@ -1,3 +1,6 @@
+import { measureRun, timed, countSession, countOutcome } from './metrics.mjs';
+import { sessionFor } from './sessions.mjs';
+import { sessionOutcome } from './outcome.mjs';
 import { recoveryFor } from './recovery.mjs';
 import { stopForAction } from './contract.mjs';
 
@@ -5,13 +8,17 @@ import { stopForAction } from './contract.mjs';
  * The host supplies session creation. Only a persisted checkpoint advances the loop.
  * @param {{inspect:()=>Promise<{state:ReturnType<typeof import('./engine.mjs').deliveryState>|null,
  *   action:import('./contract.mjs').DeliveryAction}>,
- *   runTask:(task:import('./contract.mjs').Task)=>Promise<void|{cancelled:boolean}>,
- *   max:number, signal?:AbortSignal}} options
+ *   runTask:(task:import('./contract.mjs').Task, session:object)=>Promise<void|{cancelled:boolean}|import('./outcome.mjs').SessionOutcome>,
+ *   max:number, signal?:AbortSignal, onMetrics?:Function}} options
  * @returns {Promise<import('./contract.mjs').ExecutionOutcome>}
  */
-export function implementNext({ inspect, runTask, max, signal }) {
-  return dispatchDelivery({ inspect, max, signal,
-    handlers: { 'implement-issue': ({ task }) => runTask(task) } });
+export function implementNext({ inspect, runTask, max, signal, onMetrics }) {
+  return dispatchDelivery({ inspect, max, signal, onMetrics,
+    handlers: { 'implement-issue': input => {
+      const session = sessionFor(input);
+      countSession(session.prompt);
+      return runTask(input.task, session);
+    } } });
 }
 
 const executable = new Set(['prepare-design', 'implement-issue', 'resume-issue',
@@ -30,7 +37,7 @@ export async function decideStep({ state, action }, {
 } = {}) {
   signal?.throwIfAborted();
   if (action.kind === 'verify-result' && verify && state) {
-    const result = await verify(state);
+    const result = await timed('stages', 'verification', () => verify(state));
     signal?.throwIfAborted();
     return { kind: 'complete', result, completed };
   }
@@ -46,15 +53,19 @@ export async function decideStep({ state, action }, {
  * @typedef {ReturnType<typeof import('./engine.mjs').deliveryState>} State
  * @typedef {(input:{action:import('./contract.mjs').DeliveryAction, featureId:string,
  *   task?:import('./contract.mjs').Task, recovery?:import('./recovery.mjs').Recovery,
- *   binding?:{branch:string, featureBaseRef:string, headRef:string, designRef:string},
- *   signal?:AbortSignal})=>Promise<void|{cancelled:boolean}|{question:string}>} Handler
- * @param {{inspect:()=>Promise<{featureId?:string, state:State|null,
+ *   context?:object, binding?:{branch:string, featureBaseRef:string, headRef:string, designRef:string},
+ *   signal?:AbortSignal})=>Promise<void|{cancelled:boolean}|{question:string}|import('./outcome.mjs').SessionOutcome>} Handler
+ * @param {{inspect:()=>Promise<{featureId?:string, context?:object, state:State|null,
  *   action:import('./contract.mjs').DeliveryAction}>, handlers:Record<string, Handler>, retryFrom?:string,
- *   max:number, signal?:AbortSignal,
+ *   max:number, signal?:AbortSignal, onMetrics?:Function,
  *   verify?:(state:State)=>Promise<import('./contract.mjs').DeliveryResult>}} options
  * @returns {Promise<import('./contract.mjs').ExecutionOutcome>}
  */
-export async function dispatchDelivery({ inspect, handlers, max, signal, verify, retryFrom }) {
+export function dispatchDelivery(options) {
+  return measureRun(options.onMetrics, () => dispatch(options));
+}
+
+async function dispatch({ inspect, handlers, max, signal, verify, retryFrom }) {
   const completed = [];
   /** @type {'inspect'|'execute'|'reconcile'} */
   let stage = 'inspect';
@@ -64,7 +75,7 @@ export async function dispatchDelivery({ inspect, handlers, max, signal, verify,
     if (max !== Infinity && (!Number.isSafeInteger(max) || max < 1))
       throw new Error('Expected a positive action limit');
     const seen = new Set();
-    let current = await inspect();
+    let current = await timed('stages', 'inspection', inspect);
     for (let count = 0; ; count++) {
       signal?.throwIfAborted();
       const { state, action } = current;
@@ -91,15 +102,18 @@ export async function dispatchDelivery({ inspect, handlers, max, signal, verify,
       if (seen.has(key)) return { kind: 'interrupted', reason: 'stalled', action, completed };
       seen.add(key);
       stage = 'execute';
-      const session = await decision.handler({ featureId, action: { ...action },
+      const session = await timed('actions', action.kind, () => decision.handler({
+        featureId, action: { ...action }, context: current.context,
         binding: state && { branch: state.branch, featureBaseRef: state.baseline,
           headRef: state.head, designRef: state.designRef },
-        task: task && { ...task }, recovery, signal });
-      if (session && typeof session === 'object' && 'cancelled' in session && session.cancelled)
+        task: task && { ...task }, recovery, signal }));
+      const outcome = sessionOutcome(session);
+      countOutcome(outcome.kind);
+      if (outcome.kind === 'interrupted')
         return { kind: 'interrupted', reason: 'cancelled', task, completed };
       signal?.throwIfAborted();
       stage = 'reconcile';
-      const next = await inspect();
+      const next = await timed('stages', 'reconciliation', inspect);
       signal?.throwIfAborted();
       if (state && (!next.state || next.state.instanceId !== state.instanceId ||
           next.state.featureId !== featureId || next.state.branch !== state.branch ||
@@ -108,13 +122,19 @@ export async function dispatchDelivery({ inspect, handlers, max, signal, verify,
         throw new Error('Feature changed during action execution');
       if (next.state && next.state.featureId !== featureId)
         throw new Error('Unexpected feature after preparation');
-      const question = session && typeof session === 'object' && 'question' in session ? session.question : undefined;
-      if (question !== undefined && (typeof question !== 'string' || !question.trim()))
-        throw new Error('Expected a non-empty operator question');
       const issue = task && next.state?.issues.find(t => t.id === task.taskId);
       const checkpointed = issue?.status === 'completed' && issue.checkpoint;
       if (checkpointed) completed.push(task.taskId);
-      if (question) return stopForAction({ kind: 'request-input', question }, completed);
+      if (outcome.kind === 'needs-input')
+        return stopForAction({ kind: 'request-input', question: outcome.question }, completed);
+      if (outcome.kind === 'blocked' || outcome.kind === 'needs-design')
+        return { kind: 'blocked', action: { kind: 'blocked', reason: outcome.reason, taskId: task?.taskId,
+          cause: outcome.kind }, completed };
+      if (outcome.kind === 'completed') {
+        const evidence = task ? issue?.receipt : next.state?.validationEvidence;
+        if (outcome.evidenceRef !== evidence)
+          throw new Error('Session evidence does not match the retained result');
+      }
       if (task && !checkpointed) {
         const follow = next.action;
         if (follow.kind === 'request-input' || follow.kind === 'await-approval' || follow.kind === 'blocked')
