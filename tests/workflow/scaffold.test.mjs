@@ -413,8 +413,8 @@ test('Pi policies allow only scoped state tracking and preserve separate executi
   assert.match(delivery, /`init-feature`/);
   assert.match(delivery, /Only native `execute_and_review`/);
   const skill = await readFile(path.join(root, 'skills/scaffold/SKILL.md'), 'utf8');
-  assert.match(skill, /select` returning null does not/);
-  assert.match(skill, /not trusted Conductor verification/);
+  assert.match(skill, /null selection.{0,40}cannot establish completion/);
+  assert.match(skill, /authenticate verification/);
   for (const file of ['skills/scaffold/SKILL.md',
     'pi/plan/index.ts', 'pi/linear/index.ts']) {
     assert.doesNotMatch(await readFile(path.join(root, file), 'utf8'), /scaffold_run|push-ticket|next-step|\/skill:tdd/);

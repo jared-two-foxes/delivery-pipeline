@@ -1,9 +1,10 @@
 # delivery-pipeline
 
-A feature delivery pipeline for coding agents. The Delivery Engine coordinates agent sessions after **one** direction
-approval. Each issue goes through tools that apply exact operations, run checks, get an independent
-review and make verified Git checkpoints. [Scaffold](https://github.com/jared-two-foxes/scaffold) keeps the
-task graph and an append-only ledger.
+Run `/deliver SA-733` in Pi to prepare or resume a feature. The engine
+dispatches one action at a time. [Scaffold](https://github.com/jared-two-foxes/scaffold)
+retains the graph and history. Each issue gets targeted checks, independent
+review and a verified Git checkpoint. See the [workflow](docs/workflow-overview.md)
+for manual skills and [architecture](docs/architecture.md) for ownership.
 
 The [Delivery Engine](docs/delivery-engine.md) derives the next action from
 existing state. Use `delivery_next` in MCP or run
@@ -11,7 +12,7 @@ existing state. Use `delivery_next` in MCP or run
 Inspection never starts an issue or grants publication approval. Add
 `"includeSession":true` to request the instructions for one eligible session.
 
-In Pi, run `/deliver SA-733` to dispatch up to 20 actions, including recovery
+Pi dispatches up to 20 actions by default, including recovery
 and final checks. Use `--max=N` to change the limit or `--all` to remove it.
 Use `/implement-next SA-733` for a single eligible implementation issue.
 
@@ -30,9 +31,6 @@ It runs across hosts from one set of tool definitions:
 | **Codex Cloud** | CLI or MCP with shared skills | [Setup](#set-up-codex-cloud) |
 | **Any MCP host** (e.g. VS Code) | stdio MCP server | [`mcp/README.md`](mcp/README.md) |
 
-How it fits together, and what is and is not enforced: [`docs/architecture.md`](docs/architecture.md).
-The workflow: [`docs/workflow-overview.md`](docs/workflow-overview.md).
-
 See [Shared skills and releases](docs/packaging.md) for installation, transport selection, upgrades and version checks.
 
 ## Install in Pi
@@ -43,7 +41,7 @@ pi install git:github.com/jared-two-foxes/delivery-pipeline
 
 Pi clones the repository and installs its dependencies. The package provides the delivery extensions, the
 skills (`/skill:init-feature`, `/skill:feature-delivery`, `/skill:implement-task`, `/skill:design`, ...) and the
-`delivery-prompt` extension, which adds the orchestrator rules (`pi/delivery-prompt/delivery-rules.md`) to Pi's system prompt.
+`delivery-prompt` extension, which adds the host safeguards (`pi/delivery-prompt/delivery-rules.md`) to Pi's system prompt.
 They are added as an extra section, so they combine with Pi's default prompt and with your own
 `SYSTEM.md` / `APPEND_SYSTEM.md` rather than replacing them. Your personal policy (for example Git and GitHub
 publishing rules and communication style) belongs in your own `APPEND_SYSTEM.md`.
@@ -152,6 +150,13 @@ npm test
 Dependencies point one way: `src/lib` imports nothing from `src/tools` or `pi`, and `src/tools` imports nothing from `pi`.
 
 ### Editing skills
+
+Keep routine decisions in the skill and move exceptional procedures to linked
+Markdown files inside its `references/` directory. Run
+`node scripts/prompt-size.mjs origin/main` to compare entry points against
+the base branch. CI reports the same word counts against the first parent.
+Each row measures one file, excluding linked references and tool schemas.
+These counts do not estimate tokens or total session cost.
 
 `skills/` is the only source. Claude Code, Pi and `npx skills add` read it directly.
 The Codex build copies it into an isolated marketplace. Rebuild with `npm run package:codex`

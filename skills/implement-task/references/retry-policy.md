@@ -7,7 +7,7 @@ approval.
 
 ## Attempt history and progress
 
-There is no per-issue lifetime attempt limit. Preserve the baseline, criteria,
+Honor host retry and recovery limits. A retained receipt alone cannot authorize a retry. Preserve the baseline, criteria,
 findings, and consumed attempts across retries and authenticated handoffs.
 Resuming after three attempts makes the next run attempt four.
 
@@ -24,12 +24,8 @@ Use the returned evidence to report a blocker if the diagnosis remains unresolve
 
 ## Pre-existing failures
 
-A failed check that only names files outside the change set, and reproduces identically at
-`baseRef`, is not a correction target. Do not edit unrelated files to clear it and do not count
-it as a substantive failure to retry. Prove it at the baseline, then continue with a `repair_check`
-that scopes the command to the changed files and records the proof in its reason (see the
-`implement-task` skill, "Pre-existing failures"). A failure that names a changed file, or does
-not reproduce at the baseline, is introduced and follows the normal retry rules.
+See [baseline evidence and check repair](checks.md#pre-existing-failures)
+before classifying a failure as pre-existing. Preserve the approved coverage.
 
 ## Infrastructure and resource pauses
 

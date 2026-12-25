@@ -16,7 +16,7 @@ publish the result on the pull request. The review itself is read-only: it never
 source, applies fixes, runs builds/tests or modifies the Linear ticket. The only thing
 this skill writes is the review on the pull request.
 
-The `review` skill describes `review_changes` in depth (limits, verdict semantics, safety).
+See `review` for limits, verdicts and safety.
 Use the native `review_changes` tool; never invoke `review-cli` through the shell.
 
 ## Inputs
@@ -35,7 +35,7 @@ they disagree, stop and report; do not review the wrong code. Do not infer a rep
 from the ticket identifier. GitHub access is limited to the repository the session is
 scoped to; if the PR is elsewhere, say so rather than working around it.
 
-## 1. Load the PR and make its change set reviewable
+## Load the PR and make its change set reviewable
 
 1. Read the PR (title, body, state, base/head refs, head SHA, changed files) with
    `pull_request_read`. Note the **head SHA**; every published comment is anchored to it.
@@ -51,7 +51,7 @@ scoped to; if the PR is elsewhere, say so rather than working around it.
    the merge-base and head SHAs for the report.
 4. If the PR is closed or merged, say so and ask whether to continue.
 
-## 2. Extract the criteria
+## Extract the criteria
 
 Fetch the ticket with the Linear `get_issue` tool, and its discussion with
 `list_comments` (clarifications and amended criteria often live there). Read-only: do
@@ -75,7 +75,7 @@ Show the extracted list (ids and text) before reviewing so the user can see what
 being checked. Proceed without waiting unless a criterion is ambiguous in a way that
 changes what the review would look for; then ask.
 
-## 3. Review loop: one criterion at a time
+## Review loop: one criterion at a time
 
 For each criterion, in order, call `review_changes` with:
 
@@ -117,96 +117,13 @@ support, and note in the summary that it was discarded if it was blocking.
 Merge duplicates across criteria: when the same `path:line` issue appears under several
 criteria, publish one inline comment that lists every criterion it affects.
 
-## 4. Decide placement
+## Publish requested feedback
 
-For each finding:
+Before posting, follow the [placement and publication procedure](references/publication.md)
+for diff locations, duplicate prevention, batching and the summary. Respect
+host authorization for external writes. If unavailable, return the draft.
 
-- **Inline** when it has a `path` and `line` and that line is part of the PR diff
-  (an added or changed line, or unchanged context shown in the diff hunk on the head
-  side). Check against the PR's file patches from `pull_request_read`.
-- **Summary only** when it has no path/line, the path is not in the PR, the line is
-  not in a diff hunk, it is about something missing (an absent behaviour or test with
-  no line to anchor it), or the finding is about the criterion as a whole.
-
-Inline comments are for specific, actionable code points. Do not scatter a criterion-level
-conclusion across many lines.
-
-## 5. Publish
-
-Publishing writes to the pull request, which is outward-facing. If the user asked for
-the review to be posted (this skill's purpose), proceed; if they asked only to
-"look at" or "assess" the PR, show the planned comments and ask first.
-
-### Idempotency
-
-Begin every comment this skill posts with a hidden marker:
-`<!-- ticket-review ticket=<ID> head=<short-sha> -->`.
-Before posting, list the PR's existing reviews and comments with `pull_request_read`. If a
-prior run for the same ticket and head SHA exists, report it and ask whether to
-post again rather than duplicating comments. A prior run on an older head SHA is fine;
-say in the summary that earlier comments may be outdated. Do not edit or delete other
-people's comments.
-
-### Inline comments (one review)
-
-1. Create a pending review with `pull_request_review_write` (method `create`), pinned to
-   the head SHA.
-2. For each inline finding, `add_comment_to_pending_review` on the file and line (use the
-   RIGHT side for head code). Comment body:
-
-   ```
-   <!-- ticket-review ticket=SA-585 head=abc1234 -->
-   **[AC2] Medium, blocking**: <message>
-
-   **Suggestion:** <recommendation>
-   ```
-
-   Mark each as blocking or suggestion; name the criterion id(s); keep it to the point.
-3. Submit with `pull_request_review_write` (method `submit_pending`), event `COMMENT`.
-   Never submit `APPROVE`; never `REQUEST_CHANGES` unless the user explicitly asks. The
-   review body is one line pointing at the summary comment, since the summary is posted next.
-   (This skill does not approve or merge.)
-
-If the review has no inline findings, skip this step.
-
-### Summary comment
-
-After the review is submitted, read it back (`pull_request_read` for the review's
-comments) to get each inline comment's URL, then post one summary with `add_issue_comment`:
-
-```
-<!-- ticket-review ticket=SA-585 head=abc1234 -->
-## Review against SA-585
-
-Reviewed `<merge-base-short>..<head-short>` against <N> criteria from <ticket URL>.
-
-| Criterion | Result | Findings |
-|---|---|---|
-| AC1: <short text> | ✅ No blocking concern | none |
-| AC2: <short text> | ❌ Changes requested | 2 inline ([1](url), [2](url)), 1 below |
-| AC3: <short text> | ⚠️ Not assessed (INDETERMINATE: <reason>) | n/a |
-
-### Findings without an inline location
-- **[AC2] High, blocking**: <message>. <recommendation>
-- **[AC3] Low, suggestion**: <message>
-
-### Notes
-- Semantic review only: it does not show that tests pass.
-- <discarded findings, outdated earlier review, criteria that could not be assessed, etc.>
-```
-
-Rules for the summary:
-
-- Every criterion appears exactly once with an honest result. Blocking findings are listed
-  before suggestions.
-- Each inline comment is referenced by link; every finding that was **not** inline is
-  written out in full here. Nothing found may be dropped.
-- If inline comments could not be posted (e.g. a line rejected by GitHub), move that
-  finding to the "without an inline location" section and say so.
-- Add any attribution footer the host environment requires for agent-posted GitHub
-  comments, to the summary and to each inline comment.
-
-## 6. Report back to the user
+## Report back to the user
 
 Give a short result: criteria reviewed, per-criterion outcome, count of inline vs
 summary-only findings, the summary comment link, and anything not assessed. Mention

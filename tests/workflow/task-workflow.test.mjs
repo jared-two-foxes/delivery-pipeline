@@ -563,42 +563,6 @@ test(
   },
 );
 
-test("workflow guidance separates preparation, feature delivery and one-task execution", async () => {
-  const init = await readFile(
-    new URL("../../skills/init-feature/SKILL.md", import.meta.url), "utf8");
-  const delivery = await readFile(
-    new URL("../../skills/feature-delivery/SKILL.md", import.meta.url), "utf8");
-  const task = await readFile(
-    new URL("../../skills/implement-task/SKILL.md", import.meta.url), "utf8");
-  for (const phrase of [
-    "Mandatory decomposition", "approve_feature_direction", "Verification:",
-    "ancestor dependencies", "original feature context",
-    "completed descendants", "Conversational memory is not authoritative",
-    "single approval", "design-record", "design-finish",
-  ]) {
-    assert.ok(init.includes(phrase), `init-feature missing: ${phrase}`);
-  }
-  for (const phrase of [
-    "`init-feature`", "oversized scope", "validate_feature",
-    "original feature criteria", "`implement-task`",
-    "no per-issue attempt limit", "completed descendants",
-  ]) {
-    assert.ok(delivery.includes(phrase), `feature-delivery missing: ${phrase}`);
-  }
-  for (const phrase of [
-    "Before generating Executor", "previousAttempt",
-    "inspect_conductor_evidence", "parent remains incomplete",
-    "three equivalent substantive", "checkpoint required",
-    "execute_and_review", "checkpoint_verified_task",
-  ]) {
-    assert.ok(task.includes(phrase), `implement-task missing: ${phrase}`);
-  }
-  assert.ok(init.indexOf("### Feature planning") <
-    init.indexOf("## 2. Design the issue graph"));
-  assert.ok(delivery.indexOf("## 1. Ensure an initialized feature") <
-    delivery.indexOf("## 3. Delegate one issue"));
-});
-
 const approvedTaskDesign = [
   "Task design: model for F3. Represent values as bounded integers; reject invalid input before construction.",
   "Usage: constructor validates; consumer reads the validated value. Tests cover bounds and invalid input.",

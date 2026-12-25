@@ -10,9 +10,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Report prompt sizes against the first parent
+        run: node scripts/prompt-size.mjs HEAD^ >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
         with:
           repository: jared-two-foxes/scaffold
