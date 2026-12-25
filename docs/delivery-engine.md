@@ -73,7 +73,7 @@ with the existing ledger API. It reserves no task.
 | Outstanding host question | request-input |
 | Missing feature or unfinished design | prepare-design |
 | Invalid graph or conflicting active work | blocked |
-| Missing direction approval | await-approval |
+| Missing scope-bound direction record | await-approval |
 | Completed issue without a checkpoint | checkpoint |
 | Active issue with a reserved invocation or a passing attempt | recover-attempt |
 | Other active issue | resume-issue |
@@ -92,7 +92,7 @@ and named check exit codes. A mismatched checkout, unchanged baseline, missing
 artifact or stale binding prevents publication. Completion does not authorize
 a push or imply human approval.
 
-The [bounded loop](../src/lib/delivery/loop.mjs) used by Pi runs one fresh
+The [bounded loop](../src/lib/delivery/loop.mjs) used by `/implement-next` runs one fresh
 session per eligible issue. After each session it checks the same feature
 instance and design and requires a checkpoint. It stops at the requested
 limit or the first action needing another capability. Agent prose cannot
@@ -222,8 +222,9 @@ resume without the pending question. Clearing a question grants no approval.
 `/deliver FEATURE [--max=N | --all] [--retry-from=sha256:…]` uses the same
 [session assignments](../src/lib/delivery/sessions.mjs) as the worker. The
 default is 20 actions. A fresh Pi session receives one skill, its objective
-and the selected identifiers. For example, a two-issue graph may use two
-`implement-task` sessions followed by a `feature-delivery` session for checks.
+and the selected identifiers. Two issues can take two `implement-task`
+sessions. With [delivery policy](#delivery-policy), the engine then runs
+the final checks directly. Otherwise it dispatches `feature-delivery`.
 The engine inspects persistent state between sessions. A session returning
 normally cannot establish completion. Answer open questions in the host and
 retain the decision before resuming. Inspect a blocked attempt before explicitly

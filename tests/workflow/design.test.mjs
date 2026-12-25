@@ -2,27 +2,30 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { sessionFor } from '../../src/lib/delivery/sessions.mjs';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const read = p => readFileSync(path.join(root, p), 'utf8');
 
-test('feature initialization owns the single direction approval and design-finish', () => {
-  const init = read('skills/init-feature/SKILL.md');
-  const delivery = read('skills/feature-delivery/SKILL.md');
-  const system = read('pi/delivery-prompt/delivery-rules.md');
-  for (const phrase of ['linear_get_ticket', 'scaffold_tasks', 'approve_feature_direction',
-    'design-record', 'design-finish', 'summary', 'existing', 'baseline', 'branch']) {
-    assert.ok(init.includes(phrase), phrase);
+test('engine dispatch selects the installed skill for each action and never assigns a human decision', () => {
+  for (const [kind, skill, tool] of [
+    ['prepare-design', 'init-feature', 'design-finish'],
+    ['implement-issue', 'implement-task', 'prepare_issue_handoff'],
+    ['resume-issue', 'implement-task', 'resume_issue'],
+    ['recover-attempt', 'implement-task', 'inspect_issue_attempt'],
+    ['checkpoint', 'implement-task', 'checkpoint_verified_task'],
+    ['recover-validation', 'feature-delivery', 'inspect_feature_validation'],
+    ['validate-feature', 'feature-delivery', 'run_feature_checks'],
+  ]) {
+    const session = sessionFor({ featureId: 'F', action: { kind } });
+    assert.equal(session.skill, skill);
+    assert.ok(session.prompt.startsWith('/skill:' + skill + ' '));
+    assert.ok(session.prompt.includes(tool), kind);
+    assert.ok(read(`skills/${skill}/SKILL.md`).includes(tool), skill);
   }
-  assert.match(init, /do not ask the\s+user to approve individual issue designs/);
-  assert.match(init, /across sessions|session changes/);
-  assert.match(init, /never.*execute_and_review|never.*calls.*execute_and_review/is);
-  assert.match(delivery, /`init-feature`/);
-  assert.match(delivery, /execute_and_review/);
-  assert.match(delivery, /design-finish/);
-  assert.match(system, /Only native `execute_and_review`/);
+  for (const kind of ['request-input', 'await-approval', 'blocked', 'verify-result'])
+    assert.equal(sessionFor({ featureId: 'F', action: { kind } }), undefined);
 });
-
 
 test('Pi workflow guidance retains implementation gates without blanket publishing bans', () => {
   for (const name of [
@@ -39,42 +42,33 @@ test('Pi workflow guidance retains implementation gates without blanket publishi
   }
 });
 
-test('Pi executor guide uses the merged exact-text edit operation', () => {
-  const pi = read('skills/executor/SKILL.md');
-  for (const [name, guide] of [['Pi', pi]]) {
-    assert.ok(guide.includes('\"type\": \"edit_file\"'), name);
-    assert.ok(guide.includes('\"oldText\"'), name);
-    assert.ok(guide.includes('\"newText\"'), name);
-    assert.ok(guide.includes('The `patch` operation has been removed'), name);
-    assert.ok(!guide.includes('| `patch` |'), name);
-    assert.ok(guide.includes('occur exactly once'), name);
+test('the executor reference provides a usable exact-text edit', () => {
+  const reference = read('skills/executor/references/operations.md');
+  const example = JSON.parse(reference.match(/```json\n([\s\S]+?)\n```/)[1]);
+  const [edit] = example.operations;
+  assert.equal(edit.type, 'edit_file');
+  assert.ok(edit.path && edit.edits.length);
+  for (const { oldText, newText } of edit.edits) {
+    assert.ok(oldText);
+    assert.equal(typeof newText, 'string');
+    assert.notEqual(oldText, newText);
   }
-  assert.ok(read('skills/implement-task/SKILL.md').includes('Use `edit_file` for in-place text changes'));
-  assert.doesNotMatch(read('skills/feature-delivery/SKILL.md'), /### Select checks for the current issue|#### Checkpoint recovery/);
-  assert.ok(read('skills/implement-task/SKILL.md').includes('removed `patch` variants'));
 });
 
-
-test('delegated issue designs remain explicit and the final gate is mechanical, not an agent review', () => {
+test('preparation, validation and human acceptance have separate authority', () => {
   const init = read('skills/init-feature/SKILL.md');
   const delivery = read('skills/feature-delivery/SKILL.md');
-  for (const phrase of ['agent-authored', 'design-record', 'actual reference',
-    'Never claim the user approved an individual issue', 'completed descendants']) assert.ok(init.includes(phrase), phrase);
-  for (const phrase of ['no per-issue attempt limit', 'previousAttempt', 'completed descendants',
-    'run_feature_checks', 'no independent or agent-based feature review']) assert.ok(delivery.includes(phrase), phrase);
-  // The whole-feature agent review is no longer mandatory, and feature-delivery never runs validate_feature.
-  assert.doesNotMatch(delivery, /Final feature review is mandatory/);
-  assert.match(delivery, /do not call\s+`validate_feature`/);
-  // Acceptance is the user's call: the delivery skill mentions accept_feature only as something to do on request.
-  assert.match(delivery, /accept_feature/);
-  assert.match(delivery, /Call it only when the user explicitly asks/);
+  assert.match(init, /approve_feature_direction/);
+  assert.match(init, /never.{0,60}execute_and_review/is);
+  assert.match(delivery, /do not call .validate_feature/i);
+  assert.match(delivery, /accept_feature.{0,100}explicit.{0,20}confirmation/is);
   // The manual question skill exists and is never invoked by the delivery workflows.
   const questions = read('skills/feature-questions/SKILL.md');
   assert.match(questions, /disable-model-invocation: true/);
   assert.match(questions, /Ask, never answer/);
   for (const file of ['feature-delivery', 'implement-task', 'init-feature', 'scaffold'])
     assert.doesNotMatch(read(`skills/${file}/SKILL.md`), /Run the `feature-questions`|invoke `feature-questions`/i, file);
-  assert.match(delivery, /material scope changes|material commitments|material departures|material changes/);
+  assert.match(delivery, /material scope changes/);
 });
 
 test('native checkpoints, recovery and validation reuse the same durable direction authority', () => {
@@ -102,7 +96,6 @@ test('execution guides do not add a second approval after the overall direction'
   for (const file of ['skills/feature-delivery/SKILL.md', 'skills/executor/SKILL.md', 'skills/implement-task/SKILL.md']) {
     const text = read(file);
     assert.doesNotMatch(text, /After \*\*separate explicit execution approval|Explicitly ask the user whether to \*\*execute/);
-    assert.match(text, /full operations on request/);
   }
 });
 
@@ -117,51 +110,13 @@ test('standalone design contract is independent of delivery orchestration', () =
   assert.match(read('skills/init-feature/SKILL.md'), /`design`/);
   assert.match(delivery, /`init-feature`/);
   assert.match(delivery, /execute_and_review/);
-  assert.match(read('pi/delivery-prompt/delivery-rules.md'), /\/skill:feature-delivery/);
-});
-
-test('feature-delivery delegates exactly one task to implement-task without re-owning attempt internals', () => {
-  const delivery = read('skills/feature-delivery/SKILL.md');
-  const task = read('skills/implement-task/SKILL.md');
-  const system = read('pi/delivery-prompt/delivery-rules.md');
-  assert.match(delivery, /`implement-task`/);
-  assert.match(delivery, /design-finish/);
-  assert.match(delivery, /validate_feature/);
-  assert.match(delivery, /discovery exit hatch/i);
-  assert.doesNotMatch(delivery, /#### Checkpoint recovery|### Select checks for the current issue/);
-  assert.match(task, /name: implement-task/);
-  assert.match(task, /featureId/);
-  assert.match(task, /taskId/);
-  assert.match(task, /execute_and_review/);
-  assert.match(task, /previousAttempt/);
-  assert.match(task, /checkpoint_verified_task/);
-  assert.match(task, /stage: COMMITTED/);
-  assert.match(task, /missing prerequisites|NEEDS_DECOMPOSITION/i);
-  assert.match(system, /\/skill:implement-task/);
-  assert.match(read('skills/conductor/SKILL.md'), /`implement-task`/);
-  assert.match(read('src/tools/execute-and-review/README.md'), /\/skill:implement-task/);
+  assert.match(read('pi/delivery-prompt/delivery-rules.md'), /\/deliver/);
 });
 
 test('init-feature keeps agent-added constraints out of the ticket and shows them for approval', () => {
-  const init = read('skills/init-feature/SKILL.md').replace(/\s+/g, ' ');
+  const init = read('skills/init-feature/references/intake.md').replace(/\s+/g, ' ');
   assert.match(init, /do not strengthen them/);
   assert.match(init, /Agent-added constraints \(not in the ticket\)/);
   assert.match(init, /If the user has not seen it, it is not an approved constraint/);
   assert.match(init, /approve_delivery_amendment/);
-});
-
-test('init-feature supports independent Linear preparation and safe reuse', () => {
-  const init = read('skills/init-feature/SKILL.md');
-  const delivery = read('skills/feature-delivery/SKILL.md');
-  for (const phrase of ['Linear identifier', 'linear_get_ticket', 'origin:', 'init',
-    'summary', 'design_ref', 'approval', 'design-finish',
-    'original baseline', 'without implementing']) {
-    assert.ok(init.includes(phrase), `init-feature missing: ${phrase}`);
-  }
-  assert.match(init, /Never call|Never.*call/i);
-  assert.match(init, /never.*execute_and_review/is);
-  assert.match(delivery, /prepared feature/);
-  assert.match(delivery, /validate_feature/);
-  assert.doesNotMatch(delivery, /### Feature planning and the single approval|## 2\. Design the issue graph downward/);
-  assert.match(read('skills/scaffold/SKILL.md'), /`init-feature`/);
 });

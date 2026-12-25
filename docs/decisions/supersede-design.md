@@ -1,7 +1,7 @@
 # Design: superseding checkpoints (history and retry)
 
 Status: proposal. Needs a Scaffold change (`history-supersede`), so it cannot land from this repository alone.
-Related: `ledger-design.md` (entry types, `history-rewrite`), `RECOVERY.md`.
+Related: [ledger design](ledger-design.md) and [recovery](../../src/tools/execute-and-review/RECOVERY.md).
 
 ## Problem
 

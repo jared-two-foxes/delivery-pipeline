@@ -17,8 +17,10 @@ test('prompt carries identity only and invokes implement-task', () => {
   assert.match(p, /^\/skill:implement-task /);
   // Pi splits the skill name at the first literal space, not at a newline.
   assert.equal(p.slice('/skill:'.length).split(' ')[0], 'implement-task');
-  assert.match(p, /taskId: t1/);
-  assert.match(p, /task\.designRef: sha256:/);
+  const assignment = JSON.parse(p.split('\n').at(-1));
+  assert.deepEqual(assignment, {
+    featureId: 'f', action: { kind: 'implement-issue', taskId: 't1' }, task: task('t1'),
+  });
 });
 
 function sequence(...states) {

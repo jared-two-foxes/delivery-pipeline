@@ -1,4 +1,5 @@
-// Pi command syntax, prompts and messages. Delivery owns progression.
+// Pi owns command syntax and messages. Delivery owns assignments and prompts.
+import { sessionFor } from '../../src/lib/delivery/sessions.mjs';
 
 const USAGE = "Usage: /implement-next [feature-id] [--max=N | --all]";
 
@@ -19,19 +20,11 @@ export function parseArgs(args, name = "implement-next") {
   return { featureId, max, ...(retryFrom && { retryFrom }) };
 }
 
-/** The prompt a fresh session receives. Identity only: design and criteria live in Scaffold. */
 export function taskPrompt({ featureId, taskId, designRef }) {
-  return [
-    // Pi splits the skill name at the first space, so the instruction must start on this line.
-    "/skill:implement-task Implement exactly one Scaffold issue, then stop and report the outcome.",
-    `featureId: ${featureId}`,
-    `taskId: ${taskId}`,
-    `task.designRef: ${designRef}`,
-    "",
-    "This is a fresh session. Recover the persisted issue design, criteria, baseline",
-    "and any prior attempts through scaffold_tasks `issue` and `prepare_issue_handoff`;",
-    "do not ask for design or execution approval. Do not select or start another issue.",
-  ].join("\n");
+  return sessionFor({
+    featureId, action: { kind: 'implement-issue', taskId },
+    task: { featureId, taskId, designRef },
+  }).prompt;
 }
 
 /** @param {import('../../src/lib/delivery/contract.mjs').ExecutionOutcome} result */

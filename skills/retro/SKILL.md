@@ -51,7 +51,7 @@ Name the environment layer that should have prevented or shortened the problem:
 |---|---|---|
 | **Pipeline defect** | `owner: bug`, `PROTOCOL_MISMATCH`, `INTERNAL_ERROR`, or a tool that returned an inconsistent state | A bug for the pipeline's maintainers. Not a steering fix. |
 | **Decision for the user** | `owner: user`, a scope or requirement question the agent could not settle | Report the decision needed. Do not propose a fix. |
-| **Design contract gap** | An issue's design lacked a precondition, postcondition or edge case that the attempts later hit | The issue design, via `/skill:design`. Name the missing contract line. |
+| **Design contract gap** | An issue's design lacked a precondition, postcondition or edge case that the attempts later hit | The issue design, via `design`. Name the missing contract line. |
 | **Missing check** | A mistake a lint, type, test or CI job could have caught; or a configured check that is unwired or broken | A deterministic check in the repo's own tooling, added to the issue's `checks` where it belongs. Read the repo's check scripts and CI first. |
 | **Review gap** | The independent review passed something a rule should have caught | A **mechanical** rule becomes a check, not a review rule. Only a **judgement** call goes into review guidance. |
 | **Steering gap** | The agent did not know a convention, or an `AGENTS.md` instruction is ignored, too long or stale | The nearest `AGENTS.md` in the cascade. The reviewer reads the same files, so one fix serves both. Keep them to navigation pointers and short rules. |
@@ -79,7 +79,7 @@ table.
 ## After the retro
 
 - Propose changes to `AGENTS.md`, checks and source for the user to review.
-- A design-contract gap is a change to an issue, so it goes through `/skill:design`, not a
+- A design-contract gap is a change to an issue, so it goes through `design`, not a
   direct edit.
 - Keep the retro itself out of the repo unless the user asks for a file.
 
