@@ -74,6 +74,33 @@ test('classify interrupted work without retrying, skipping or inferring completi
   assert.equal(decide(done, { validation, task_revision: 2 }).kind, 'validate-feature');
 });
 
+test('implementation metrics report pre-aborted runs once without discovery', async () => {
+  const reports = [];
+  await runImplementation('.', { signal: AbortSignal.abort(), runTask: assert.fail,
+    onMetrics: report => reports.push(report) });
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].result, 'interrupted');
+  assert.equal(reports[0].sessions, 0);
+  assert.equal(reports[0].processes.git, 0);
+  assert.equal(reports[0].processes.scaffold, 0);
+});
+
+test('implementation metrics include automatic feature discovery exactly once', integration, async t => {
+  const f = await fixture(t);
+  await f.add('one', [], 'F5');
+  await approveGraph(f.call);
+  const reports = [];
+  for (const featureId of ['F5', undefined]) {
+    const result = await runImplementation(f.dir, { featureId, runTask: assert.fail,
+      onMetrics: report => reports.push(report) });
+    assert.equal(result.reason, 'human');
+  }
+  assert.equal(reports.length, 2);
+  const [explicit, automatic] = reports;
+  assert.ok(automatic.processes.git > explicit.processes.git);
+  assert.ok(automatic.processes.scaffold > explicit.processes.scaffold);
+});
+
 test('one real feature progresses from selection through authenticated result and revision', integration, async t => {
   const f = await fixture(t);
   const scope = { ticket: 'F5', branch: 'feature/test', baseline: f.base };

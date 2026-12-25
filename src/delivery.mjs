@@ -1,5 +1,5 @@
 import { executionContext } from './lib/delivery/context.mjs';
-import { timed } from './lib/delivery/metrics.mjs';
+import { measureRun, timed } from './lib/delivery/metrics.mjs';
 import { latestIssueAttempt } from './lib/verification/issue-handoff.mjs';
 import { decideStep, dispatchDelivery, implementNext } from './lib/delivery/loop.mjs';
 // Public delivery API. Consumers need no ledger or receipt parsers.
@@ -133,16 +133,18 @@ export async function deliveryProgress(cwd, featureId, options = {}) {
 
 // Pi owns fresh sessions. Feature discovery and ledger reads stay in delivery.
 export async function runImplementation(cwd, { featureId, max = 1, runTask, signal, onMetrics }) {
-  if (signal?.aborted) return { kind: 'interrupted', reason: 'cancelled', completed: [] };
-  if (featureId === undefined) {
-    const features = await scaffoldFeatures(root(cwd));
-    const ids = features.map(f => f.id ?? f.feature_id).filter(Boolean);
-    requireValue(ids.length === 1, ids.length
-      ? 'Several features are open (' + ids.join(', ') + '), pass the feature id'
-      : 'No open Scaffold feature');
-    featureId = ids[0];
-  }
-  return implementNext({ inspect: () => inspectDelivery(cwd, featureId, { signal, includeSession: true }), max, runTask, signal, onMetrics });
+  return measureRun(onMetrics, async () => {
+    if (signal?.aborted) return { kind: 'interrupted', reason: 'cancelled', completed: [] };
+    if (featureId === undefined) {
+      const features = await scaffoldFeatures(root(cwd));
+      const ids = features.map(f => f.id ?? f.feature_id).filter(Boolean);
+      requireValue(ids.length === 1, ids.length
+        ? 'Several features are open (' + ids.join(', ') + '), pass the feature id'
+        : 'No open Scaffold feature');
+      featureId = ids[0];
+    }
+    return implementNext({ inspect: () => inspectDelivery(cwd, featureId, { signal, includeSession: true }), max, runTask, signal });
+  });
 }
 
 export async function workerStep(cwd, scope, { revision = false } = {}) {
