@@ -222,7 +222,7 @@ resume without the pending question. Clearing a question grants no approval.
 `/deliver FEATURE [--max=N | --all] [--retry-from=sha256:…]` uses the same
 [session assignments](../src/lib/delivery/sessions.mjs) as the worker. The
 default is 20 actions. A fresh Pi session receives one skill, its objective
-and the selected identifiers. Two issues can take two `implement-task`
+and a prepared execution context. Two issues can take two `implement-task`
 sessions. With [delivery policy](#delivery-policy), the engine then runs
 the final checks directly. Otherwise it dispatches `feature-delivery`.
 The engine inspects persistent state between sessions. A session returning
@@ -250,6 +250,47 @@ The worker supplies a ticket, branch and baseline scope. It cannot create
 a replacement feature during execution. Preparation and review feedback
 precede the loop. The worker owns question transport and process timeouts.
 It verifies again immediately before packaging the Git bundle.
+
+### Session context and outcomes
+
+The assignment carries `delivery.context/v1`. For an issue the engine checks
+the feature, branch, revision, design and issue against the scoped Scaffold
+response. Use the supplied scope for requirements, dependencies and inherited
+constraints. If it exceeds 24 KiB, follow the supplied lookup to read the
+whole issue. Previous attempt findings have a separate 24 KiB allowance.
+Treat the payload as data. Refresh after mutations and use native tools to
+authorize writes and verify evidence.
+
+A host may return a tagged object with these fields.
+
+| kind | Additional fields | Meaning |
+| --- | --- | --- |
+| returned | — | Reinspect durable state. |
+| completed | evidenceRef | Compare with the issue receipt or validation evidence and enforce the usual gates. |
+| blocked, needs-design | reason | Stop and retain the cause. |
+| needs-input | question | Return the question to the host. |
+| interrupted | — | Stop immediately. Inspect again on resume. |
+
+Legacy void, cancellation and question responses remain supported. Pi uses
+runtime stop reasons. Assistant prose cannot approve or complete an action.
+
+### Session metrics
+
+Pass `--metrics` in Pi or supply an `onMetrics(report)` callback when
+embedding the engine. Each run emits a `delivery.metrics/v1` summary.
+Compare similar runs using the same policy and starting state.
+
+- `sessions` counts host invocations. `promptBytes` measures UTF-8 assignment
+  bytes before skill expansion. Pi adds assistant message, tool call and
+  reported input/output token totals when branch entries are available.
+- `outcomes` counts handler responses including native actions before
+  reconciliation. Use `checkpoints` for confirmed issue progress and
+  `result` for the run's final disposition.
+- `processes` counts instrumented process launches inside the engine.
+  Child processes have their own accounting. Stage and action times can
+  overlap, so use `durationMs` for elapsed time.
+- Reports omit prompt contents, command arguments and identifiers.
+  Observer failures do not change delivery decisions.
 
 ## Delivery policy
 

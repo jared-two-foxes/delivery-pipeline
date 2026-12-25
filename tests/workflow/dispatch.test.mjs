@@ -27,11 +27,26 @@ test('a pending checkpoint can only continue through a registered handler', asyn
   assert.deepEqual(result, { kind: 'handoff', action: { kind: 'validate-feature' }, completed: ['a'] });
 });
 
-test('a handler cannot claim success or trigger an automatic retry', async () => {
+test('a handler cannot claim success with an unsupported outcome', async () => {
   const result = await dispatchDelivery({
     inspect: inspectSequence(['validate-feature'], ['validate-feature']),
     max: Infinity, handlers: { 'validate-feature': async () => ({ kind: 'complete' }) },
   });
+  assert.equal(result.kind, 'failed');
+  assert.equal(result.stage, 'execute');
+  assert.match(result.message, /Invalid delivery session outcome/);
+});
+
+test('a normal return without validation progress cannot trigger an automatic retry', async () => {
+  let calls = 0;
+  const result = await dispatchDelivery({
+    inspect: inspectSequence(['validate-feature'], ['validate-feature']),
+    max: Infinity, handlers: { 'validate-feature': async () => {
+      calls++;
+      return { kind: 'returned' };
+    } },
+  });
+  assert.equal(calls, 1);
   assert.equal(result.reason, 'stalled');
 });
 

@@ -74,6 +74,33 @@ test('classify interrupted work without retrying, skipping or inferring completi
   assert.equal(decide(done, { validation, task_revision: 2 }).kind, 'validate-feature');
 });
 
+test('implementation metrics report pre-aborted runs once without discovery', async () => {
+  const reports = [];
+  await runImplementation('.', { signal: AbortSignal.abort(), runTask: assert.fail,
+    onMetrics: report => reports.push(report) });
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].result, 'interrupted');
+  assert.equal(reports[0].sessions, 0);
+  assert.equal(reports[0].processes.git, 0);
+  assert.equal(reports[0].processes.scaffold, 0);
+});
+
+test('implementation metrics include automatic feature discovery exactly once', integration, async t => {
+  const f = await fixture(t);
+  await f.add('one', [], 'F5');
+  await approveGraph(f.call);
+  const reports = [];
+  for (const featureId of ['F5', undefined]) {
+    const result = await runImplementation(f.dir, { featureId, runTask: assert.fail,
+      onMetrics: report => reports.push(report) });
+    assert.equal(result.reason, 'human');
+  }
+  assert.equal(reports.length, 2);
+  const [explicit, automatic] = reports;
+  assert.ok(automatic.processes.git > explicit.processes.git);
+  assert.ok(automatic.processes.scaffold > explicit.processes.scaffold);
+});
+
 test('one real feature progresses from selection through authenticated result and revision', integration, async t => {
   const f = await fixture(t);
   const scope = { ticket: 'F5', branch: 'feature/test', baseline: f.base };
@@ -107,6 +134,13 @@ test('one real feature progresses from selection through authenticated result an
   assert.deepEqual(cliPlan, mcpPlan);
   assert.equal(cliPlan.session.task.taskId, 'one');
   assert.equal(cliPlan.session.skill, 'implement-task');
+  const context = cliPlan.session.context;
+  assert.equal(context.schema, 'delivery.context/v1');
+  assert.equal(context.instanceId, first.state.instanceId);
+  assert.equal(context.scope.issue.id, 'one');
+  assert.ok(context.scope.issue.design.verification);
+  assert.ok(context.scope.requirements.length);
+  assert.ok(!('tasks' in context.scope));
   assert.equal(wire.details.session, undefined);
   const mismatch = await runDeliverySessions(f.dir, 'F5', {
     scope: { ...scope, branch: 'other' }, startSession: assert.fail,
@@ -115,7 +149,8 @@ test('one real feature progresses from selection through authenticated result an
   assert.equal((await workerStep(f.dir, scope)).stage, 'execute');
   await assert.rejects(workerStep(f.dir, { ...scope, baseline: '0'.repeat(40) }), /different branch or baseline/);
   const pi = await runImplementation(f.dir, {
-    runTask: async task => {
+    runTask: async (task, session) => {
+      assert.deepEqual(session.context, context);
       assert.equal(task.taskId, first.action.taskId);
       await f.finish(task.taskId);
     },
@@ -266,7 +301,9 @@ test('production sessions reach native checks and authenticated completion', int
   const f = await fixture(t);
   const { buildCommand, testCommand, testSuccessPattern } = f.args();
   const calls = [];
+  let metrics;
   const outcome = await runDeliverySessions(f.dir, 'F5', {
+    onMetrics: value => { metrics = value; },
     policy: { ...policy, buildCommand, testCommand, testSuccessPattern },
     startSession: async ({ skill, task, prompt }) => {
       assert.ok(prompt.startsWith('/skill:' + skill + ' '));
@@ -286,6 +323,14 @@ test('production sessions reach native checks and authenticated completion', int
   assert.equal(outcome.result.status, 'checked');
   assert.equal(outcome.result.head, f.g('rev-parse', 'HEAD'));
   assert.deepEqual(calls, ['init-feature', 'one', 'F5']);
+  assert.equal(metrics.sessions, 3);
+  assert.equal(metrics.actions['implement-issue'].count, 2);
+  assert.equal(metrics.actions['validate-feature'].count, 1);
+  assert.equal(metrics.checkpoints, 2);
+  assert.equal(metrics.stages.verification.count, 1);
+  assert.ok(metrics.processes.scaffold > 0 && metrics.processes.git > 0 && metrics.processes.check >= 2);
+  assert.ok(metrics.promptBytes > 0);
+  assert.doesNotMatch(JSON.stringify(metrics), /F5|testSuccessPattern|integration tests passed/);
   const stale = await runDeliverySessions(f.dir, 'F5', { policy, startSession: assert.fail });
   assert.equal(stale.kind, 'failed');
   assert.match(stale.message, /Retained checks differ/);
