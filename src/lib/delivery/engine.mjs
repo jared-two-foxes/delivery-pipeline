@@ -16,7 +16,7 @@ export function deliveryState(feature, selectedId) {
     featureId: feature.id, instanceId: workflow.instance_id, designRef: feature.design_ref,
     revision: feature.task_revision, branch: feature.branch, baseline: feature.base, head: feature.head,
     phase: workflow.phase, approved: Boolean(feature.direction_scope) && approved(feature),
-    validation: validation.status, validationAttempt: validation.current, current, selectedId,
+    validation: validation.status, validationAttempt: validation.current, validationEvidence: finished?.result?.reference, current, selectedId,
     issues: tasks.map(task => ({
       id: task.id, status: task.status, checkpoint: task.checkpoint?.commit,
       suspended: Boolean(task.suspension && !task.suspension.handoff),

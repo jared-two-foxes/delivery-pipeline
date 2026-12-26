@@ -12,6 +12,9 @@ existing state. Use `delivery_next` in MCP or run
 Inspection never starts an issue or grants publication approval. Add
 `"includeSession":true` to request the instructions for one eligible session.
 
+Use `/deliver SA-733 --metrics` or `/implement-next SA-733 --metrics` in Pi
+to see [per-run timings and counts](docs/delivery-engine.md#session-metrics).
+
 Pi dispatches up to 20 actions by default, including recovery
 and final checks. Use `--max=N` to change the limit or `--all` to remove it.
 Use `/implement-next SA-733` for a single eligible implementation issue.

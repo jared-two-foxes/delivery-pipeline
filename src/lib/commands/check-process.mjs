@@ -1,3 +1,4 @@
+import { countProcess } from './usage.mjs';
 // Bounded verification subprocesses. No shell interpolation, retries or source operations.
 import { spawn } from 'node:child_process';
 
@@ -17,6 +18,7 @@ export async function runCheck(command, { cwd, env, signal, timeoutMs = 300000 }
       }
     };
     if (signal?.aborted) return resolve({ exit_code: null, stdout: '', stderr: '', problem: 'CANCELLED' });
+    countProcess("check");
     try { child = spawn(command[0], command.slice(1), { cwd, env, shell: false, windowsHide: true,
       detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (error) { return resolve({ exit_code: null, stdout: '', stderr: '', problem: error.message }); }

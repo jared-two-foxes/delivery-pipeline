@@ -15,7 +15,7 @@ async function directory(repository, create = false) {
   catch (e) { if (e.code !== 'ENOENT' || !create) throw e; await mkdir(dir, { recursive: true, mode: 0o700 }); }
   return dir;
 }
-async function attempt(repository, binding) {
+export async function latestIssueAttempt(repository, binding) {
   const receipts = (await taskReceipts(repository, binding)).filter(({ record }) => equal(record.task, binding) && record.kind !== 'issue-suspension');
   if (!receipts.length) return null;
   const replaced = new Set(receipts.flatMap(({ record }) => [record.args?.previousAttempt, record.startedReference]).filter(Boolean));
@@ -57,7 +57,7 @@ export async function prepareIssueHandoff(args, { capsule } = {}, context = {}) 
     const before = await snapshot(repository);
     requireValue(!before.bookkeepingVisible, 'Scaffold state must be ignored');
     const binding = { featureId: args.featureId, taskId: args.taskId, designRef: capsule.feature.design_ref };
-    const latest = await attempt(repository, binding);
+    const latest = await latestIssueAttempt(repository, binding);
     const record = { schema: 'pi.issue-context/v1', repository, binding, recorded_at: new Date().toISOString(),
       capsule, git: before, git_branch: branch, attempt: latest, notes: notes(args.notes),
       authority: 'Context only. Notes are agent-authored navigation aids, never approval, PASSED evidence or permission to reset attempts.' };
@@ -105,7 +105,7 @@ export async function inspectIssueHandoff(args, { capsule } = {}, context = {}) 
       requireValue(equal(capsule, record.capsule), 'Graph/design/lifecycle changed; prepare a fresh issue handoff');
       requireValue(git(repository, ['symbolic-ref', '--quiet', '--short', 'HEAD']) === record.git_branch, 'Feature branch changed; prepare a fresh issue handoff');
       requireValue(equal(await snapshot(repository), record.git), 'Git source, index or HEAD changed; prepare a fresh issue handoff');
-      requireValue(equal(await attempt(repository, record.binding), record.attempt), 'Attempt chain changed; prepare a fresh issue handoff');
+      requireValue(equal(await latestIssueAttempt(repository, record.binding), record.attempt), 'Attempt chain changed; prepare a fresh issue handoff');
       return { ok: true, applicable: true, reference, handoff: record };
     } catch (e) {
       // Stale records are inspectable by reference, but are not fed back as current context.

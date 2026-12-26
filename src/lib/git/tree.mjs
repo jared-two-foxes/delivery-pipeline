@@ -1,3 +1,4 @@
+import { countProcess } from '../commands/usage.mjs';
 // Git-native implementation snapshots; never borrow or mutate the user's index.
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, copyFile, lstat } from 'node:fs/promises';
@@ -6,6 +7,7 @@ import path from 'node:path';
 import { RESERVED_PATHS, NAME_EXCLUDES } from './scope.mjs';
 
 export function git(repository, args, options = {}) {
+  countProcess('git');
   return execFileSync('git', args, { cwd: repository, encoding: 'utf8',
     stdio: ['pipe', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 32 * 1024 * 1024, windowsHide: true,
     ...options, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', ...options.env } }).trimEnd();

@@ -1,3 +1,4 @@
+import { countProcess } from '../commands/usage.mjs';
 // Internal client for the standalone Conductor v2 CLI.
 import { spawn } from "node:child_process";
 import { lstat, readFile, realpath } from "node:fs/promises";
@@ -44,6 +45,7 @@ export async function invoke(
   { cwd, env, signal, input, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
 ) {
   return new Promise((resolve, reject) => {
+    countProcess("runner");
     const child = spawn(program, args, {
       env,
       cwd,

@@ -1,7 +1,7 @@
 import { implementNext } from '../../src/lib/delivery/loop.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { describe, parseArgs, taskPrompt } from '../../pi/implement-next/loop.mjs';
+import { describe, parseArgs, sessionResult } from '../../pi/implement-next/loop.mjs';
 
 const task = id => ({ featureId: 'f', taskId: id, designRef: 'sha256:' + 'a'.repeat(64) });
 
@@ -12,8 +12,10 @@ test('parseArgs defaults to one task and accepts a feature id, --max and --all',
   for (const bad of ['--max=0', '--max=x', 'a b', '--nope']) assert.throws(() => parseArgs(bad), /Usage/);
 });
 
-test('prompt carries identity only and invokes implement-task', () => {
-  const p = taskPrompt(task('t1'));
+test('single issue dispatch passes the assigned prompt to the host', async () => {
+  let p;
+  await implementNext({ max: 1, inspect: sequence(['t1', []]),
+    runTask: async (_, session) => { p = session.prompt; return { kind: 'interrupted' }; } });
   assert.match(p, /^\/skill:implement-task /);
   // Pi splits the skill name at the first literal space, not at a newline.
   assert.equal(p.slice('/skill:'.length).split(' ')[0], 'implement-task');

@@ -1,3 +1,4 @@
+import { countProcess } from '../commands/usage.mjs';
 // Runs the Scaffold CLI. Lives in lib so shared modules (evidence, verification) can reach Scaffold
 // without importing an extension.
 import { execFile } from "node:child_process";
@@ -27,6 +28,7 @@ export function invoke(program, args, { cwd, signal, input = "" }) {
     cliUsage.totalMs += performance.now() - startedAt;
   };
   return new Promise((resolve, reject) => {
+    countProcess(counted ? "scaffold" : "git");
     const child = execFile(
       program,
       args,
