@@ -5,6 +5,9 @@ The Claude Code plugin (`.claude-plugin/plugin.json`) provides shared skills and
 The plugin **serves the delivery tools** (`scaffold_tasks`, `execute_and_review`, checkpoints, validation, recovery,
 review) through the MCP server in `../mcp`, declared in `plugin.json`. There is deliberately no root `.mcp.json`: Claude Code would also load it as a project server in this repository, where `${CLAUDE_PLUGIN_ROOT}` is unset, and that duplicate fails to start.
 
+For Claude Code on the web, use [Cloud installation](cloud-install.md)
+and start with `/delivery-pipeline:deliver SA-733`.
+
 ## Use it
 
 ```sh

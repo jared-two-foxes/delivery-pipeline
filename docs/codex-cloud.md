@@ -2,7 +2,10 @@
 
 ## Provision the environment
 
-Mount the delivery-pipeline checkout at a stable absolute path. As the task user,
+For a standalone install see the Cloud installation section in the repository README.
+Invoke `$deliver SA-733` to prepare or resume through the delivery engine.
+
+For a local installation, mount the delivery-pipeline checkout at a stable absolute path. As the task user,
 run the following in the **setup** phase from that checkout.
 
 ```bash
@@ -31,6 +34,7 @@ delivery schema scaffold_tasks
 ```
 
 If skills are missing from the picker, read
+`$HOME/.agents/skills/deliver/SKILL.md`,
 `$HOME/.agents/skills/init-feature/SKILL.md`,
 `$HOME/.agents/skills/feature-delivery/SKILL.md` or
 `$HOME/.agents/skills/implement-task/SKILL.md` explicitly. For conflicting links use
