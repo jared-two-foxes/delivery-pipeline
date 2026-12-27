@@ -64,6 +64,10 @@ fails rather than falling back to an unsigned commit. Unset by default.
 
 ## Set up Codex Cloud
 
+For a standalone install in **Codex Cloud or Claude Code on the web**, see
+[Cloud installation and updates](docs/cloud-install.md). Use `$deliver SA-733`
+in Codex or `/delivery-pipeline:deliver SA-733` in Claude Code.
+
 From a stable delivery-pipeline checkout, run this as the task user during setup:
 
 ```bash

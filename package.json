@@ -1,6 +1,6 @@
 {
   "name": "delivery-pipeline",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Plan Scaffold tasks, run checks and independent review, and record verified Git checkpoints.",
   "keywords": [
     "pi-package"
