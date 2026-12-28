@@ -28,7 +28,8 @@ function text(value, label, maximum = 200000) {
 }
 function integer(value, label, maximum) {
   if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
-    throw new Error(`${label} must be an integer between 1 and ${maximum}`);
+    throw Object.assign(new Error(`${label} must be an integer between 1 and ${maximum}`),
+      { code: 'INVALID_ARGUMENTS' });
   }
   return value;
 }

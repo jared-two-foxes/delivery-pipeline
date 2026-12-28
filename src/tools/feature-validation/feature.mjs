@@ -45,7 +45,10 @@ import {
 const requireValue = (ok, message) => { if (!ok) throw new Error(message); };
 const result = (status, fields = {}) => ({ schema: 'pi.feature-validation/v1', status, ...fields });
 // A failure whose message starts with a known code carries it as `reason`, so failure reporting names the remedy.
-const codeOf = (error) => /^(REQUIREMENT_[A-Z_]+):/.exec(error.message) ? { reason: /^(REQUIREMENT_[A-Z_]+):/.exec(error.message)[1] } : {};
+const codeOf = (error) => {
+  const reason = /^(REQUIREMENT_[A-Z_]+):/.exec(error.message)?.[1] ?? (error.code === 'INVALID_ARGUMENTS' ? error.code : undefined);
+  return reason ? { reason } : {};
+};
 const stable = (a, b) => a.head === b.head && a.tree === b.tree && a.digest === b.digest && b.clean && !b.bookkeepingVisible;
 
 async function state(repository, featureId, options) {

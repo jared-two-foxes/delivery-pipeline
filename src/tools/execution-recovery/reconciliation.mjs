@@ -150,7 +150,8 @@ export async function rewriteFeatureHistory(args, context = {}, options = {}) {
       try { diagnosticEvidenceRef = await retainFeatureEvidence(repository, { ...verification, result: result('BLOCKED', error.message),
         ...(monitor?.total() ? { monitorDiagnostics: monitor.diagnostics() } : {}) }); } catch {}
     }
-    return { ...result('BLOCKED', error.message), ...(error.recorded ? { reason: 'REQUIREMENT_EVIDENCE_CARRY_INCOMPLETE', recorded: true } : {}),
+    return { ...result('BLOCKED', error.message), ...(error.code === 'INVALID_ARGUMENTS' ? { reason: error.code } : {}),
+      ...(error.recorded ? { reason: 'REQUIREMENT_EVIDENCE_CARRY_INCOMPLETE', recorded: true } : {}),
       evidenceRef: reference, diagnosticEvidenceRef,
       recovery: error.recorded
         ? 'The rewrite is recorded in Scaffold; Git was not changed. Repeat the same reconciliation to finish carrying requirement evidence'

@@ -48,8 +48,8 @@ export function createFeatureValidationTools(Type) {
         review: Type.Optional(
           Type.Object({
             model: Type.Optional(Type.String()),
-            wallClockBudgetSecs: Type.Optional(Type.Integer()),
-            maxTurns: Type.Optional(Type.Integer()),
+            wallClockBudgetSecs: Type.Optional(Type.Integer({ minimum: 1, maximum: 600 })),
+            maxTurns: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
             maxCostUsd: Type.Optional(Type.Number()),
             maxToolCalls: Type.Optional(Type.Integer()),
             maxRepeatedActions: Type.Optional(Type.Integer()),
