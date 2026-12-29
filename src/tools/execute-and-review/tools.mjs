@@ -212,7 +212,7 @@ export function createExecuteAndReviewTools(Type) {
         reviewResume: Type.Optional(
           Type.Boolean({
             description:
-              "Continue the previous attempt's independent review from where it stopped instead of reviewing from scratch. " +
+              "Omit to automatically resume a productive checkpoint when the revised budget permits it. Set false to restart or true to require resume. " +
               "Use after a review stopped on a limit (LIMIT_EXCEEDED, BUDGET_EXHAUSTED, CANCELLED) when it was making progress: " +
               "call continue_execution with previousAttempt, empty operations and a higher reviewMaxToolCalls / reviewMaxTurns. " +
               "Review limits are cumulative across the resumed attempts, so a raised limit grants exactly the extra headroom. " +
@@ -335,8 +335,8 @@ export function createExecuteAndReviewTools(Type) {
             description:
               "Stronger review models, weakest first. When a continuation follows a review that stopped without a verdict " +
               "(LIMIT_EXCEEDED, BUDGET_EXHAUSTED, SESSION_STALLED, MODEL_FAILURE), the next model in this list replaces reviewModel and the " +
-              "review starts over. Authentication, network, provider and cancellation stops never escalate. Not applied when the " +
-              "continuation sets reviewModel or reviewResume. Retained and inherited by continuations. Defaults to the comma-separated REVIEW_ESCALATION_MODELS setting when neither call nor receipt supplies a chain. Changing the model counts as a revised budget.",
+              "review starts over unless a productive checkpoint can resume. A budget stop under a cost cap, authentication, network, provider and cancellation stops never escalate. Not applied when the " +
+              "continuation sets reviewModel or reviewResume: true. Retained and inherited by continuations. Defaults to the comma-separated REVIEW_ESCALATION_MODELS setting when neither call nor receipt supplies a chain. Changing the model counts as a revised budget.",
           }),
         ),
         workflowTimeoutMs: Type.Optional(
@@ -395,16 +395,16 @@ export function createExecuteAndReviewTools(Type) {
       async execute(params, host) {
         const scaffoldBefore = scaffoldCliUsage();
         const startedAt = Date.now();
-        let effectiveModel;
+        let effectiveModel, resumed = false;
         const result = await executeAndCheckpoint(
           params,
           {
             directory: host.cwd,
             abort: host.signal,
           },
-          { issueWorkflowOnly: true, onReviewModel: (m) => { effectiveModel = m; } },
+          { issueWorkflowOnly: true, onReviewModel: (m, resume) => { effectiveModel = m; resumed = resume; } },
         );
-        await recordExecuteAndReviewTelemetry(params, effectiveModel, result, Date.now() - startedAt);
+        await recordExecuteAndReviewTelemetry({ ...params, reviewResume: resumed }, effectiveModel, result, Date.now() - startedAt);
         return toolResult(
           {
             ...result,

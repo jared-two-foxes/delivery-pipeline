@@ -53,9 +53,10 @@ optional limits retain the review engine defaults.
 
 By default a run is attempted once. Supply `escalationModels` (up to 5, weakest
 first) or set `REVIEW_ESCALATION_MODELS` (comma-separated) to retry with a
-stronger model when the run fails to complete: `INDETERMINATE` (e.g. budget
-exhausted), or `ERROR` with reason `REVIEW_FAILED` raised after the reviewer started (malformed or invalid result),
-`TIMEOUT` or `OUTPUT_LIMIT`. Each attempt gets the full budgets. A completed
+stronger model after a model failure, stall, turn/tool limit, budget stop without
+a dollar cap, or malformed review output on an unchanged tree. Timeouts, output
+limits, unknown stop reasons and provider failures stop the chain. Duplicate
+models are skipped. Each attempt gets the full budgets. A completed
 `APPROVED`/`CHANGES_REQUESTED` verdict is never re-run, and cancellation, a
 missing binary, repository changes and cleanup failures are never escalated.
 The final result carries `attempts` (`model`, `status`, `reason` per run) and

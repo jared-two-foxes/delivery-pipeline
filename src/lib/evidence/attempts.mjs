@@ -1,5 +1,6 @@
 // A terminal task receipt is stored as a ledger artifact AND recorded as the task's next attempt.
 // Scaffold then requires a completion to cite the receipt of a recorded PASSED attempt.
+import { checkpointDigest } from "../review/checkpoint.mjs";
 import { TASK_ISSUER } from "../verification/recorded-pass.mjs";
 import { retainEvidence, readEvidence } from "./store.mjs";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -25,6 +26,10 @@ const record_ = (repository, reference, record, options) =>
   );
 
 export async function retainAttempt(repository, record, options) {
+  if (record.args?.reviewCheckpoint && record.result?.conductor?.review?.status === "INDETERMINATE") {
+    const sha = await checkpointDigest(record.request?.output_directory);
+    if (sha) record = { ...record, reviewCheckpointDigest: sha };
+  }
   const reference = await retainEvidence(repository, record, options);
   await record_(repository, reference, record, options);
   return reference;

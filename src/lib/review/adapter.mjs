@@ -1,5 +1,6 @@
 // Pi-local standalone review adapter.
 // Review is repository-read-only: no executor, builds, tests, checkout or repairs.
+import { canEscalate } from './escalation.mjs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, writeFile, rm, lstat, readlink } from 'node:fs/promises';
@@ -119,16 +120,11 @@ export function reviewSettings(args = {}) {
   return { budget, turns, limits, model };
 }
 
-// Reasons for which a stronger model might plausibly finish what the weaker one could not.
-// Environmental or integrity failures (cancellation, missing binary, repository mutation,
-// cleanup) are never escalated: another model cannot fix them and a retry could mask them.
-const ESCALATABLE_ERRORS = new Set(['REVIEW_FAILED', 'TIMEOUT', 'OUTPUT_LIMIT']);
-// Failures raised after the reviewer started; setup errors (bad ref, git failure) would fail identically
-// on any model, so they are never escalated.
-const afterRun = new WeakSet();
-export function isIncompleteRun(result) {
-  return result.status === 'INDETERMINATE' ||
-    (result.status === 'ERROR' && ESCALATABLE_ERRORS.has(result.reason) && afterRun.has(result));
+// A malformed model result on an unchanged tree is recoverable. A process,
+// setup, transport, integrity or cleanup error cannot be fixed by the model.
+const invalidOutput = new WeakSet();
+export function isIncompleteRun(result, costLimit) {
+  return canEscalate(result, costLimit) || invalidOutput.has(result);
 }
 
 export function escalationChain(args = {}, env = process.env) {
@@ -153,15 +149,18 @@ export async function reviewChanges(args, context = {}, options = {}) {
     result = await reviewOnce(model === undefined ? args : { ...args, model }, context, options, index);
     attempts.push({ model: result.model ?? model ?? args.model ?? null, status: result.status,
       reason: result.reason });
-    if (!isIncompleteRun(result) || context.abort?.aborted) break;
+    if (!isIncompleteRun(result, args.maxCostUsd) || context.abort?.aborted) break;
     // Only models after the one that just ran (a size-routed start may already be partway up the chain).
-    if (index === 0) queue = chain.slice(chain.indexOf(result.model) + 1);
+    if (index === 0) {
+      const unique = [...new Set(chain)];
+      queue = unique.slice(unique.indexOf(result.model) + 1);
+    }
   }
   return { ...result, attempts };
 }
 
 async function reviewOnce(args, context, options, attempt = 0) {
-  let temp, outcome, size, routed = false, started = false;
+  let temp, outcome, size, routed = false, parsing = false;
   const startedAt = Date.now();
   const settings = (() => { try { return reviewSettings(args); } catch { return {}; } })();
   try {
@@ -186,20 +185,21 @@ async function reviewOnce(args, context, options, attempt = 0) {
     const step = reviewStep(requestPath, request, args.requirements, settings,
       { program: options.executable ?? undefined, prefixArgs: options.prefixArgs ?? [] });
     for (const [file, contents] of step.files) await writeFile(file, contents, { mode: 0o600 });
-    started = true;
     const output = await run(step.program, step.args, { cwd: repository, signal: context.abort,
       timeout: options.timeoutMs ?? (budget + 10) * 1000, env: await reviewEnvironment() });
-    const result = validateReviewResult(JSON.parse(output.stdout), output.code);
     if (await snapshot(repository, base, context.abort) !== before) {
       throw Object.assign(new Error('Repository changed during review; result is not authoritative'),
         { reason: 'REPOSITORY_CHANGED' });
     }
+    parsing = [0, 1, 3].includes(output.code);
+    const result = validateReviewResult(JSON.parse(output.stdout), output.code);
+    parsing = false;
     outcome = { ...result, repository, baseRef: base, headRef: head, snapshot: before, model: settings.model,
       blockingFindings: result.findings.filter(f => f.blocking),
       suggestions: result.findings.filter(f => !f.blocking) };
   } catch (error) {
     outcome = failure(context.abort?.aborted ? 'CANCELLED' : error.reason ?? 'REVIEW_FAILED', error.message, settings.model);
-    if (started) afterRun.add(outcome);
+    if (parsing && outcome.reason === 'REVIEW_FAILED') invalidOutput.add(outcome);
   } finally {
     if (temp) {
       try { await rm(temp, { recursive: true, force: true }); }

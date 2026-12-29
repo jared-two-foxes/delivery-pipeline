@@ -1,9 +1,14 @@
 # Continuing a review that hit a limit
 
-A review that stops on `LIMIT_EXCEEDED`, `BUDGET_EXHAUSTED` or `CANCELLED` normally means
-re-running the whole review. Every new attempt now asks `review-cli` to checkpoint
-(`--checkpoint <output directory>/review-checkpoint.json`), so a continuation can pick the review
-up where it stopped instead:
+A verification-only continuation automatically prefers the previous model and checkpoint
+when the caller has increased the exhausted turn, tool, time or cost allowance. The previous
+receipt must bind the checkpoint digest, source and criteria, and the reviewer must have
+performed successful tool work since the last resume. No limits are raised automatically.
+The checkpoint is checked again by the input guard before and after review.
+
+Omit `reviewResume` for automatic selection. Set it to false for a fresh review, or true to
+require the checkpoint explicitly. Earlier receipts without a checkpoint digest support
+explicit resume only. For example:
 
 ```
 continue_execution { previousAttempt: <receipt>, input: '{"operations":[]}',
@@ -55,10 +60,11 @@ execute_and_review { ..., reviewModel: "opencode/gpt-6-luna",
 Within an attempt the review is a fixed, hash-guarded Conductor command, so escalation happens
 between attempts. When a continuation (`previousAttempt`) follows a review that stopped with
 `INDETERMINATE` and reason `LIMIT_EXCEEDED`, `BUDGET_EXHAUSTED`, `SESSION_STALLED` or `MODEL_FAILURE`,
-the adapter selects the next model after the one the previous attempt used and retains it as that
+when automatic resume is unavailable the adapter selects the next distinct model after the one the previous attempt used and retains it as that
 attempt's `reviewModel`, so the attempt reconstructs and authenticates like any other. The review
 starts over on the new model.
 
+- A budget stop with a configured dollar limit never automatically escalates.
 - Completed verdicts (`APPROVED`, `CHANGES_REQUESTED`) never escalate. Authentication, network,
   provider, rate-limit, missing-engine and cancellation stops never escalate either; those are
   environmental and the existing infrastructure pause still applies.
@@ -68,7 +74,7 @@ starts over on the new model.
   stop caused by the previous review's limit. The chain is therefore the spend authorisation: keep
   it short, and set `reviewMaxCostUsd` if cost matters.
 - When the chain is exhausted the last model is reused; the attempt is not escalated further.
-- `REVIEW_ESCALATION_MODELS` applies only to `review_changes`, not to this tool.
+- `REVIEW_ESCALATION_MODELS` supplies the default chain when neither caller nor receipt specifies one.
 
 ## Starting on a stronger model for large changes
 
@@ -80,3 +86,14 @@ of the approved requirements (the design is included, so large designs route up 
 attempt). The choice is retained as `reviewModel`, so continuations inherit it and escalation continues
 from there. An explicit `reviewModel` always wins. Each attempt that reaches the review also appends a
 line to the review telemetry file; summarize it with `node scripts/review-telemetry-summary.mjs`.
+
+
+## Reviewing a correction
+
+After a completed changes-requested verdict the adapter authenticates the prior task, source
+boundary, check plan and review. The handoff compares the actual post-check Git tree with the
+reviewed tree. For a limited edit it lists modified and blocking paths, supplies bounded prior
+verified observations as leads, and requests small current diffs for up to eight other paths.
+Every required assessment and open finding still needs a fresh answer. A prior approval never
+carries across an edit. Added, deleted, high-risk or unclassifiable edits, scope changes,
+missing objects and excessive context fall back to ordinary review. The seal rebuilds the handoff.
