@@ -36,6 +36,9 @@ restore() {
   if [[ $host == --claude && -n ${CLAUDE_ENV_FILE:-} ]]; then
     printf 'source %q\n' "$root/env.sh" >>"$CLAUDE_ENV_FILE"
   fi
+  if [[ $host == --claude ]]; then
+    node "$repo/scripts/cloud-stop-hook.mjs" || echo "Could not adjust the cloud Stop hook" >&2
+  fi
   if [[ ${DELIVERY_SKIP_POSTGRES:-0} != 1 ]]; then
     start_postgres || echo "Optional PostgreSQL 16 unavailable" >&2
   fi
