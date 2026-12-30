@@ -95,13 +95,15 @@ export async function plannedRequirementEvidence(repository, feature, record, re
       " (or another task's role, or the text, changed). The evidence cannot be bound to a mapping the review did not " +
       "see; run the task again: the next attempt reviews Scaffold's current requirements",
   );
+  const checksOnly = record.args.checksOnly === true;
+  const basis = checksOnly ? "checks" : "independent-review";
   const review = await authenticReview(repository, record);
   const reserved = reservedAssessmentIds(record.args?.deliveryContext);
-  const open = unverifiedRequirements(reviewed, review, reserved);
+  const open = checksOnly ? [] : unverifiedRequirements(reviewed, review, reserved);
   requireValue(open.length === 0, describeUnverifiedRequirements(open));
   const { byId } = resolveRequirementAssessments(reviewed, review, reserved);
   return current.flatMap((r) => {
-    const { assessment, assessedAs } = byId.get(requirementObligationId(r.id));
+    const { assessment, assessedAs } = byId.get(requirementObligationId(r.id)) ?? {};
     const binding = r.binding;
     return r.roles.map((role) => ({
       artifact: {
@@ -111,7 +113,7 @@ export async function plannedRequirementEvidence(repository, feature, record, re
         task_id: record.task.taskId,
         requirement: { id: r.id, text: r.text },
         role,
-        basis: "independent-review",
+        basis,
         receipt,
         attempt: record.attempt,
         // The authenticated attempt's Git base and resulting tree (the receipt binds both).
@@ -120,7 +122,7 @@ export async function plannedRequirementEvidence(repository, feature, record, re
         design,
         binding,
         // Evidence always cites the canonical id; the reviewer's own spelling is kept only when it differed.
-        review: citedReview(review, requirementObligationId(r.id), assessment, assessedAs),
+        review: checksOnly ? null : citedReview(review, requirementObligationId(r.id), assessment, assessedAs),
       },
       association: {
         feature_id: feature.id,
@@ -128,9 +130,7 @@ export async function plannedRequirementEvidence(repository, feature, record, re
         requirement: r.id,
         role,
         result: "PASSED",
-        // The task gate admits a receipt only with an APPROVED independent review that verified this
-        // requirement, so checks alone are never recorded here.
-        basis: "independent-review",
+        basis,
         receipt,
         tree: record.after.tree,
         binding,
@@ -249,6 +249,11 @@ export async function planRebinding(repository, feature, view, authenticate) {
       skip("the completing receipt no longer authenticates: " + error.message); continue;
     }
     const reviewed = requiredRequirements(record.args?.deliveryContext).find((r) => r.requirement === entry.requirement);
+    if (record.args?.checksOnly && entry.basis === "checks" && reviewed?.roles.includes(entry.role) &&
+        reviewed.text === view.requirements.find(r => r.id === entry.requirement)?.text) {
+      plan.push({ entry, binding, holders: current, review: null });
+      continue;
+    }
     let review;
     try {
       review = await authenticReview(repository, record);

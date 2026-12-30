@@ -6,8 +6,9 @@ const USAGE = "Usage: /implement-next [feature-id] [--max=N | --all] [--metrics]
 /** @returns {{featureId?: string, max: number, retryFrom?: string, metrics?:boolean}} */
 export function parseArgs(args, name = "implement-next") {
   let featureId, retryFrom, metrics;
-  const full = name === "deliver";
-  const usage = full ? "Usage: /deliver feature-id [--max=N | --all] [--metrics] [--retry-from=sha256:…]" : USAGE;
+  const full = name !== "implement-next";
+  if (name === "review" && !/^[^\s-]\S*$/.test(args.trim())) throw new Error("Usage: /review feature-id");
+  const usage = full ? "Usage: /" + name + " feature-id [--max=N | --all] [--metrics] [--retry-from=sha256:…]" : USAGE;
   let max = full ? 20 : 1;
   for (const word of String(args ?? "").trim().split(/\s+/).filter(Boolean)) {
     if (word === "--metrics") metrics = true;

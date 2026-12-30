@@ -32,7 +32,7 @@ import { requireFeatureAuthorization } from "../scaffold/feature-authorization.m
 import { assertLatestAttempt } from "../../lib/verification/attempt-chain.mjs";
 import { authenticateTaskEvidence } from "../../lib/verification/task-evidence.mjs";
 import { git } from "../../lib/git/tree.mjs";
-import { taskReviewHandoff, testCounts } from "../../lib/verification/review-evidence.mjs";
+import { reviewEvidence, taskReviewHandoff, testCounts } from "../../lib/verification/review-evidence.mjs";
 import { createHash } from "node:crypto";
 import { lockBody } from "../../lib/verification/terminal-lock.mjs";
 import { createReadStream } from "node:fs";
@@ -272,7 +272,7 @@ export async function stageResults(plan, attempted, rawRunner) {
       stderr_path,
       stdout_sha256: await logDigest(stdout_path),
       stderr_sha256: await logDigest(stderr_path),
-      ...(index > 0 && index < specs.length - 1
+      ...(index > 0 && (plan.args.checksOnly || index < specs.length - 1)
         ? {
             testCounts: testCounts(stdout, stdoutTail, stderr, stderrTail),
           }
@@ -326,7 +326,7 @@ export async function commandResults(plan, rawRunner) {
     commands[0],
   );
   if (execution !== undefined) toolOutputs.execution = execution;
-  if (commands.length === specs.length) {
+  if (!plan.args.checksOnly && commands.length === specs.length) {
     const review = await toolOutput(
       plan.workflow.request,
       observed,
@@ -400,7 +400,7 @@ export async function sealVerification(plan) {
     });
     requireValue(
       unmet === null,
-      "Executor, checks and completed APPROVED review are required before commit: " + unmet,
+      "Task verification required before commit: " + unmet,
     );
     const reviewSnapshot = JSON.parse(
       await readFile(plan.boundaryPath, "utf8"),
@@ -413,11 +413,15 @@ export async function sealVerification(plan) {
         !reviewSnapshot.bookkeepingVisible,
       "Source/index changed during review; commit prohibited",
     );
-    const expectedReview = taskReviewHandoff(plan, conductor.runner, reviewSnapshot);
-    requireValue(
-      equal(conductor.runner.receipts.at(-1).handoff, expectedReview.identity),
-      "Review did not receive the authenticated check evidence",
-    );
+    if (plan.args.checksOnly) {
+      reviewEvidence(plan, conductor.runner, reviewSnapshot);
+    } else {
+      const expectedReview = taskReviewHandoff(plan, conductor.runner, reviewSnapshot);
+      requireValue(
+        equal(conductor.runner.receipts.at(-1).handoff, expectedReview.identity),
+        "Review did not receive the authenticated check evidence",
+      );
+    }
     // Retain the actual process-receipt prefix, not a fabricated completed
     // Conductor response. The enclosing runner is still executing its final command.
     const response = {
@@ -495,7 +499,7 @@ export async function runPipeline(meta, feature, context, options = {}) {
       index,
       repository: meta.repository,
       command,
-      ...(index === meta.workflow.request.commands.length - 1
+      ...(!meta.args.checksOnly && index === meta.workflow.request.commands.length - 1
         ? { reviewPlan: planPath }
         : index > 0
           ? { captureSource: true }

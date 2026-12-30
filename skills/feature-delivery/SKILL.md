@@ -9,6 +9,11 @@ On **Engine dispatch**, perform only the assigned action and return control.
 Never launch another delivery loop. Use native delivery tools or the
 [CLI equivalents](../../docs/codex-cloud.md). Never make direct source edits.
 
+For corrective design after independent review, group all blocking findings
+into dependent issues on the same feature. Preserve existing checkpoints, cite
+the review receipt in each new issue origin and finish design. Return control
+before starting implementation. Never run an independent review inside a task.
+
 ## Standalone hosts
 
 Inspect `delivery_next` with the featureId and `includeSession: true`.
@@ -49,11 +54,10 @@ Never invent commands, narrow approved coverage or infer success from exit alone
 Each requirement needs implementation and verification evidence. For
 `REQUIREMENT_EVIDENCE_INCOMPLETE`, report the missing issue and role. When
 corrective work changed the mapping, use `rebind_requirement_evidence` only
-for evidence whose review already verified that requirement. Return outstanding
+for evidence of the same unchanged requirement and role. Preserve its original basis. Return outstanding
 work to the engine. Never mark missing evidence complete.
 
-Report the recorded result. A mechanical pass is `checked`. Independent
-review occurs per issue. Do not call `validate_feature` for this gate.
+Report the recorded result. A mechanical pass is `checked`. Independent review is separate and optional. Do not call `validate_feature` for this gate.
 For `accept_feature`, present the exact validated head and obtain explicit
 user confirmation. Git and GitHub publishing requires a separate request
 outside an active verification/correction loop. Never merge PRs.

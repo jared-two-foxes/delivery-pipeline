@@ -1,10 +1,17 @@
 # delivery-pipeline
 
-Run `/deliver SA-733` in Pi to prepare or resume a feature. The engine
-dispatches one action at a time. [Scaffold](https://github.com/jared-two-foxes/scaffold)
-retains the graph and history. Each issue gets targeted checks, independent
-review and a verified Git checkpoint. See the [workflow](docs/workflow-overview.md)
-for manual skills and [architecture](docs/architecture.md) for ownership.
+Pi commands operate on the same [Scaffold](https://github.com/jared-two-foxes/scaffold) feature and retain its history.
+
+| Command | Result |
+| --- | --- |
+| `/implement-next SA-733` | Implement one issue, run targeted checks and commit the tested tree. |
+| `/implement SA-733` | Repeat for the feature and run full project checks. A checked feature can stand on its own. |
+| `/review SA-733` | Independently review the checked baseline through HEAD and record findings without applying corrections. |
+| `/delivery SA-733` (alias `/deliver`) | Implement, review and group blocking findings into corrective work. Repeat until approval or a stop. |
+
+Update Scaffold alongside this extension for `scaffold internal review-record`. Task tools retain their existing names, including `execute_and_review`, and now record checks-only evidence. The independent assessment has its own receipt, linked to the exact validation, design, branch and commits. Changes make an older assessment outdated. Review does not grant user sign-off or publishing authority.
+
+Delivery counts each assessment and corrective design session against the action limit. Correction batches use the policy retry limit (default three without a policy). Inconclusive reviews stop the loop. Review settings use the existing feature model and escalation environment. See the [workflow](docs/workflow-overview.md) for manual skills and [architecture](docs/architecture.md) for ownership.
 
 The [Delivery Engine](docs/delivery-engine.md) derives the next action from
 existing state. Use `delivery_next` in MCP or run

@@ -238,6 +238,16 @@ test("re-binding refuses every association that no longer applies, and says why"
   };
   const reasons = (outcome) => [outcome.plan.length, [...new Set(outcome.skipped.map((s) => s.reason))]];
 
+  const checks = text => plan(c => {
+    c.view.requirements[0].text = text;
+    c.record.args.checksOnly = true;
+    c.record.result.conductor.review = null;
+    for (const e of c.feature.evidence) e.basis = "checks";
+  });
+  assert.deepEqual((await checks("x")).plan.map(p => [p.entry.basis, p.review]),
+    [["checks", null], ["checks", null]]);
+  assert.equal((await checks("changed")).plan.length, 0);
+
   const ok = await plan();
   assert.deepEqual(ok.plan.map((p) => [p.entry.role, p.binding]), ["contribute", "verify"].map((r) => [r, requirementBinding("R1", holders)]));
   assert.deepEqual(ok.skipped, []);

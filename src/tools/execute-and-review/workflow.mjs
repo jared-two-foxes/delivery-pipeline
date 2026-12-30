@@ -16,8 +16,8 @@ import {
 const requireValue = (ok, message) => { if (!ok) throw new Error(message); };
 
 export function validateWorkflowPreparation(args) {
-  deliveryReviewSettings(args);
-  for (const program of [executorExecutable(), reviewExecutable()])
+  if (!args.checksOnly) deliveryReviewSettings(args);
+  for (const program of args.checksOnly ? [executorExecutable()] : [executorExecutable(), reviewExecutable()])
     requireValue(
       typeof program === "string" && program.trim() && !program.includes("\0"),
       "Invalid tool executable",
@@ -37,17 +37,17 @@ export async function prepareWorkflow(repository, root, args, checks) {
   const inputs = {
     execution: executorInput(args.input),
     requirements: reviewRequirements(args),
-    review: taskReviewRequest(repository, args, directory),
+    review: args.checksOnly ? null : taskReviewRequest(repository, args, directory),
   };
   const execution = executorStep(path.join(directory, "executor.json"), inputs.execution);
-  const review = deliveryReviewStep(directory, args, inputs);
+  const review = args.checksOnly ? { files: [] } : deliveryReviewStep(directory, args, inputs);
   for (const [file, contents] of [...execution.files, ...review.files])
     await writeFile(file, contents, { mode: 0o600, flag: "wx" });
 
   const request = conductorRequest(repository, directory, [
     guarded("executor", execution.program, execution.args, execution.files),
     ...checks,
-    { ...guardedReview(review, args), success_condition: reviewCondition },
+    ...(args.checksOnly ? [] : [{ ...guardedReview(review, args), success_condition: reviewCondition }]),
   ]);
   return { request, inputs };
 }
@@ -56,7 +56,7 @@ export async function decodeWorkflow(request, runner, code, inputs) {
   const toolOutputs = {};
   const execution = await toolOutput(request, runner, runner.commands[0]);
   if (execution !== undefined) toolOutputs.execution = execution;
-  if (runner.commands.length === request.commands.length) {
+  if (inputs.review && runner.commands.length === request.commands.length) {
     const review = await toolOutput(request, runner, runner.commands.at(-1));
     if (review !== undefined) toolOutputs.review = review;
   }

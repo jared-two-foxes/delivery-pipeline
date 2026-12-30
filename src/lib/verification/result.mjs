@@ -128,7 +128,7 @@ export function verificationOutcome(result, args, { noDelta = false } = {}) {
   if (!authenticNormalized(c))
     return generic("the retained Conductor result does not re-derive from its own request, receipts and tool outputs");
   if (c.status !== "PASSED") return generic("Conductor status is " + c.status + ", not PASSED");
-  if (c.phase !== "review") return generic("Conductor stopped in phase " + c.phase + ", before review");
+  if (c.phase !== (args.checksOnly ? "verification" : "review")) return generic("Conductor stopped in phase " + c.phase + ", before review");
   if (c.error) return generic("Conductor reported an error: " + JSON.stringify(c.error).slice(0, 300));
   if (c.execution?.success !== true) return generic("Executor did not report success");
   if (!Array.isArray(c.checks) || c.checks.length !== checks.length)
@@ -142,6 +142,7 @@ export function verificationOutcome(result, args, { noDelta = false } = {}) {
     if (!check.successCondition && got.exit_code !== 0)
       return generic('check "' + check.name + '" exited ' + got.exit_code);
   }
+  if (args.checksOnly) return c.review === null && checks.length ? null : generic("Invalid checks-only evidence");
   if (c.review?.status !== "APPROVED") return generic("review status is " + c.review?.status + ", not APPROVED");
   // Canonical requirements this task contributes to or verifies need an explicit verified assessment in
   // THIS review, even without a source delta: the evidence Scaffold records cites this passing attempt. On a

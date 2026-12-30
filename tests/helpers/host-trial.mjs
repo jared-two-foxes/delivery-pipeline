@@ -81,7 +81,7 @@ export async function runTrial(trial, call, reconnect = async () => {}) {
   }
   await reconnect();
   assert.equal(result.stage, "COMMITTED", JSON.stringify(result).slice(0, 1000));
-  if (mode !== "live") assert.match(readFileSync(path.join(cwd, ".git/trace"), "utf8"), /review/);
+  if (mode === "fixture") assert.equal(readFileSync(path.join(cwd, ".git/trace"), "utf8"), "executor\n");
   const feature = (await call("scaffold_tasks", { operation: "list", feature_id: "F" })).data.feature;
   assert.equal(feature.workflow.instance_id, instance);
   const task = feature.tasks.F;
@@ -95,8 +95,9 @@ export async function runTrial(trial, call, reconnect = async () => {}) {
   assert.equal(task.checkpoint.reference, attempt.receipt);
   assert.equal(task.checkpoint.tree, attempt.tree);
   assert.equal(task.checkpoint.tree, git("rev-parse", "HEAD^{tree}"));
-  assert.ok(feature.evidence.some(entry => entry.basis === "independent-review" &&
-    entry.receipt === attempt.receipt && entry.instance_id === instance));
+  const evidence = feature.evidence.filter(entry => entry.receipt === attempt.receipt);
+  assert.ok(evidence.length > 0);
+  assert.ok(evidence.every(entry => entry.basis === "checks" && entry.instance_id === instance));
   assert.equal(readFileSync(path.join(cwd, "source.txt"), "utf8"), "after");
   assert.equal(task.checkpoint.commit, git("rev-parse", "HEAD"));
   assert.equal(git("rev-list", "--count", baseline + "..HEAD"), "1");

@@ -33,15 +33,10 @@ before classifying a failure as pre-existing. Preserve the approved coverage.
   or local configuration. A measured executable or credential-file repair can
   permit continuation. Transient network and provider failures allow a bounded
   caller-driven probe after five minutes.
-- After environment-only credential rotation, use `reviewProbe: true` with
-  `{"operations":[]}`. A failed probe is throttled for five minutes. Report the
-  pause when the next probe is unavailable.
-- On `RESOURCE_PAUSED`, retain the prior usage and explicitly revise the
-  invocation allowance before resuming. For oversized review context, increase
-  `reviewContextMaxBytes` while preserving the original obligations.
+- On `RESOURCE_PAUSED`, preserve the prior evidence and revise the applicable
+  workflow deadline before resuming.
 
-Stop for unavailable prerequisites or credentials and unresolved source or
-index drift. Preserve the tree and use the applicable recovery action from the
-tool. Report the blocker with retained evidence. Retry decisions happen in
-The agent's delivery loop without a background scheduler. Only successful execution,
-checks, and an approved independent review satisfy the verification gate.
+Stop for unavailable prerequisites and unresolved source or index drift.
+Preserve the tree and report the blocker with retained evidence. Task execution
+requires passing checks on the exact tree before a checkpoint. An independent
+feature review may follow completion.

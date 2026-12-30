@@ -12,7 +12,7 @@ selects actions using Scaffold state. Conductor runs command lists.
 | --- | --- | --- |
 | `/skill:design` | Research and produce a bounded engineering design contract, independently or for one issue in a prepared feature | No |
 | `/skill:init-feature` | Read a Linear ticket or supplied requirements; reconcile/create the Scaffold root; record the overall feature direction (**no approval gate**); decompose, design and persist all issue contracts; run `design-finish`; present the finished design | No |
-| `/skill:implement-task` | Execute, check, review, correct and checkpoint **one existing eligible issue** with authentic receipts | Yes, within its approved scope |
+| `/skill:implement-task` | Execute, check, correct and checkpoint **one existing eligible issue** with authentic receipts | Yes, within its approved scope |
 | `/skill:feature-delivery` | Follow standalone engine assignments or handle the assigned validation or recovery action | Only through delegated implementation |
 | `/skill:feature-questions` | Manual only. Read-only: list the contract, precondition, postcondition and edge-case questions a finished feature's implementation should answer, tied to Scaffold state. Asks, never answers | No |
 | `/skill:ticket-review` | Given a PR, its repository and a Linear ticket: extract the ticket's criteria, run `review_changes` per criterion against the PR change set, then post inline review comments and a summary comment on the PR. Never approves or merges | No (writes PR comments only) |
@@ -25,7 +25,7 @@ selects actions using Scaffold state. Conductor runs command lists.
    Preparation ends at `design-finish`. It does not start tasks, alter application source
    or authorize publishing.
 2. The engine dispatches one eligible issue. Native tools apply operations,
-   check the work, obtain independent review and checkpoint the reviewed tree.
+   check the work and checkpoint the tested tree. Independent review runs only on explicit request after feature checks.
    A parent still needs its own integrated verification.
 3. After all checkpoints, `run_feature_checks` runs the approved build and tests.
    A mechanical pass is `checked`. User acceptance requires an explicit decision.

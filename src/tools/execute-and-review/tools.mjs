@@ -12,21 +12,8 @@ import { abandonInflightAttempt } from "./abandon-attempt.mjs";
 import { reconcileExternalChanges } from "./reconcile-attempt.mjs";
 import { scaffoldCliUsage, scaffoldCliUsageSince } from "../scaffold/adapter.mjs";
 import { combineScaffoldUsage } from "../../lib/verification/timings.mjs";
-import { numericUsage, recordReview } from "../../lib/review/telemetry.mjs";
 import { approveDeliveryAmendment } from "./context-amendment.mjs";
 import { defineTool, toolResult, withFailureReporting } from "../../lib/host/tool.mjs";
-
-// One telemetry line per attempt that reached the review stage. Failures to record never surface.
-async function recordExecuteAndReviewTelemetry(params, model, result, callMs) {
-  const review = (result?.conductor ?? result?.actualResult?.conductor)?.review;
-  if (!review) return;
-  await recordReview({
-    tool: "execute_and_review", model: model ?? params.reviewModel ?? null, status: review.status, reason: review.reason,
-    durationMs: callMs, resumed: params.reviewResume === true,
-    limits: { wallClockBudgetSecs: params.reviewWallClockBudgetSecs, maxTurns: params.reviewMaxTurns },
-    usage: numericUsage(review.usage),
-  });
-}
 
 export function createExecuteAndReviewTools(Type) {
   return [
@@ -103,7 +90,7 @@ export function createExecuteAndReviewTools(Type) {
           {
             additionalProperties: false,
             description:
-              "Automatic post-review local commit context; branch and original baseline come from the approved feature; retained for subsequent attempts",
+              "Automatic post-check local commit context; branch and original baseline come from the approved feature; retained for subsequent attempts",
           },
         ),
         task: Type.Object(
@@ -203,32 +190,8 @@ export function createExecuteAndReviewTools(Type) {
               "Applicable saved issue handoff. Resolve its exact latest receipt for continuation. Use instead of previousAttempt.",
           }),
         ),
-        reviewProbe: Type.Optional(
-          Type.Boolean({
-            description:
-              "Explicit bounded no-source health probe after environment-only credential repair. A failed probe is throttled for five minutes; no assertion of repair grants approval.",
-          }),
-        ),
-        reviewResume: Type.Optional(
-          Type.Boolean({
-            description:
-              "Omit to automatically resume a productive checkpoint when the revised budget permits it. Set false to restart or true to require resume. " +
-              "Use after a review stopped on a limit (LIMIT_EXCEEDED, BUDGET_EXHAUSTED, CANCELLED) when it was making progress: " +
-              "call continue_execution with previousAttempt, empty operations and a higher reviewMaxToolCalls / reviewMaxTurns. " +
-              "Review limits are cumulative across the resumed attempts, so a raised limit grants exactly the extra headroom. " +
-              "Refused unless the previous attempt retained a resumable review checkpoint and no source operations are applied.",
-          }),
-        ),
       },
       shared: {
-        reviewContextMaxBytes: Type.Optional(
-          Type.Integer({
-            minimum: 1024,
-            maximum: 8388608,
-            description:
-              "Review context resource allowance; default 200000 UTF-8 bytes. Increase explicitly when required without dropping obligations or resetting history.",
-          }),
-        ),
         input: Type.String({
           description:
             "Exact executor JSON with an operations array; authored by the agent",
@@ -324,70 +287,13 @@ export function createExecuteAndReviewTools(Type) {
             },
           ),
         ),
-        reviewModel: Type.Optional(
-          Type.String({
-            description: "Independent review model; default opencode/gpt-6-luna",
-          }),
-        ),
-        reviewEscalationModels: Type.Optional(
-          Type.Array(Type.String(), {
-            maxItems: 5,
-            description:
-              "Stronger review models, weakest first. When a continuation follows a review that stopped without a verdict " +
-              "(LIMIT_EXCEEDED, BUDGET_EXHAUSTED, SESSION_STALLED, MODEL_FAILURE), the next model in this list replaces reviewModel and the " +
-              "review starts over unless a productive checkpoint can resume. A budget stop under a cost cap, authentication, network, provider and cancellation stops never escalate. Not applied when the " +
-              "continuation sets reviewModel or reviewResume: true. Retained and inherited by continuations. Defaults to the comma-separated REVIEW_ESCALATION_MODELS setting when neither call nor receipt supplies a chain. Changing the model counts as a revised budget.",
-          }),
-        ),
         workflowTimeoutMs: Type.Optional(
           Type.Integer({
             minimum: 1,
             maximum: 2147483647,
             description:
-              "Optional overall Conductor workflow deadline in milliseconds, covering execution, formatting, checks and review. " +
-              "Defaults to 30 minutes. Maximum 2147483647 ms (~24.8 days). Independent of all review budgets.",
-          }),
-        ),
-        reviewWallClockBudgetSecs: Type.Optional(
-          Type.Integer({
-            description:
-              "Optional review wall-clock budget in seconds " +
-              "(forwards to review-cli --wall-clock-budget-secs). Defaults to 180 seconds.",
-          }),
-        ),
-        reviewMaxTurns: Type.Optional(
-          Type.Integer({
-            description:
-              "Optional maximum model turns for review " +
-              "(forwards to review-cli --max-turns). Defaults to 20 turns.",
-          }),
-        ),
-        reviewMaxCostUsd: Type.Optional(
-          Type.Number({
-            description:
-              "Optional review cost budget in USD " +
-              "(forwards to review-cli --max-cost-usd). Omit for no cost cap.",
-          }),
-        ),
-        reviewMaxToolCalls: Type.Optional(
-          Type.Integer({
-            description:
-              "Optional maximum tool calls for review " +
-              "(forwards to review-cli --max-tool-calls). Omit to use the review engine default.",
-          }),
-        ),
-        reviewMaxRepeatedActions: Type.Optional(
-          Type.Integer({
-            description:
-              "Optional maximum identical repeated tool calls before stalling " +
-              "(forwards to review-cli --max-repeated-actions). Omit to use the review engine default.",
-          }),
-        ),
-        reviewMaxCompletionAttempts: Type.Optional(
-          Type.Integer({
-            description:
-              "Optional maximum completion attempts before stopping " +
-              "(forwards to review-cli --max-completion-attempts). Omit to use the review engine default.",
+              "Optional overall Conductor workflow deadline in milliseconds, covering execution, formatting and checks. " +
+              "Defaults to 30 minutes. Maximum 2147483647 ms (~24.8 days).",
           }),
         ),
       },
@@ -395,16 +301,14 @@ export function createExecuteAndReviewTools(Type) {
       async execute(params, host) {
         const scaffoldBefore = scaffoldCliUsage();
         const startedAt = Date.now();
-        let effectiveModel, resumed = false;
         const result = await executeAndCheckpoint(
           params,
           {
             directory: host.cwd,
             abort: host.signal,
           },
-          { issueWorkflowOnly: true, onReviewModel: (m, resume) => { effectiveModel = m; resumed = resume; } },
+          { checksOnly: true, issueWorkflowOnly: true },
         );
-        await recordExecuteAndReviewTelemetry({ ...params, reviewResume: resumed }, effectiveModel, result, Date.now() - startedAt);
         return toolResult(
           {
             ...result,
@@ -447,7 +351,7 @@ export function createExecuteAndReviewTools(Type) {
       name: "reconcile_external_changes",
       label: "Record outside changes to the working tree",
       description:
-        "Use when CONTINUATION_RECEIPT_INAPPLICABLE or a stale handoff says the working tree no longer matches the latest receipt because someone other than the executor changed files (a manual removal the review asked for, a formatter, a teammate's edit). There is no dialog: first show the user the changed paths in chat and call this only after they confirm; then it writes an authenticated BLOCKED receipt that starts at the previous receipt's tree and ends at the current one. It consumes one attempt, verifies nothing, replays nothing and never touches source; the next attempt re-runs every check and the independent review. Returns the receipt to use in continue_execution as previousAttempt. Not for new commits (inspect_feature_drift) or an in-flight invocation (abandon_inflight_attempt).",
+        "Use when CONTINUATION_RECEIPT_INAPPLICABLE or a stale handoff says the working tree no longer matches the latest receipt because someone other than the executor changed files (a manual removal the review asked for, a formatter, a teammate's edit). There is no dialog: first show the user the changed paths in chat and call this only after they confirm; then it writes an authenticated BLOCKED receipt that starts at the previous receipt's tree and ends at the current one. It consumes one attempt, verifies nothing, replays nothing and never touches source; the next attempt re-runs every check. Returns the receipt to use in continue_execution as previousAttempt. Not for new commits (inspect_feature_drift) or an in-flight invocation (abandon_inflight_attempt).",
       parameters: Type.Object(
         {
           task: Type.Object(
@@ -505,21 +409,21 @@ function attemptTools(Type, { initial, continuation, shared, execute }) {
   return [
     withFailureReporting(defineTool({
       name: "execute_and_review",
-      label: "Execute and Review (Conductor)",
+      label: "Implement and Checkpoint (Conductor)",
       description:
         "Start one approved task with exact Executor operations, additional scope and ordered checks. Delivery binds zero-attempt recovery automatically. " +
-        "After checks and independent review pass, record completion and commit a verified checkpoint. " +
+        "After checks pass, record completion and commit a verified checkpoint. " +
         "First attempt only. Use continue_execution for every retry.",
       parameters: Type.Object(startFields, { additionalProperties: false }),
       execute: dispatch(startFields, false),
     })),
     withFailureReporting(defineTool({
       name: "continue_execution",
-      label: "Continue Execution and Review (Conductor)",
+      label: "Continue Implementation (Conductor)",
       description:
         "Resume one attempt from exactly one applicable issueHandoffRef or latest previousAttempt. " +
         "Delivery authenticates the receipt and tree and inherits obligations and checks. Supply only fresh corrections against the retained tree, " +
-        'or input {"operations":[]} for verification only. Use contextUpdates for changes. Commit only after checks and independent review pass.',
+        'or input {"operations":[]} for verification only. Use contextUpdates for changes. Commit only after checks pass. Independent review runs separately.',
       parameters: Type.Object(retryFields, { additionalProperties: false }),
       execute: dispatch(retryFields, true),
     })),

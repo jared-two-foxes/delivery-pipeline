@@ -27,6 +27,7 @@ export const OPERATIONS = [
   "history-foreign",
   "history-rewrite",
   "failure-record",
+  "review-record",
   "artifact-put",
   "artifact-get",
   "requirements",
@@ -58,6 +59,7 @@ const inputActions = new Set([
   "attempt-record",
   "history-foreign",
   "history-rewrite",
+  "review-record",
   "artifact-put",
   "artifact-get",
   "delivery-record",
@@ -370,7 +372,7 @@ export function validateRequest(params) {
     );
   } else if (operation === "artifact-put") {
     requireValue(object(payload), "Artifact must be a JSON object");
-  } else if (operation === "artifact-get") {
+  } else if (operation === "artifact-get" || operation === "review-record") {
     fields(payload, ["reference"]);
     requireValue(isReference(payload.reference), "Invalid artifact reference");
   } else if (operation === "complete") {
@@ -432,6 +434,7 @@ const COMMAND_GROUPS = {
         "validation-invalidate",
         "validation-accept",
         "failure-record",
+        "review-record",
         "artifact-put",
         "artifact-get",
       ].map((action) => [action, action]),
@@ -508,7 +511,7 @@ export function validateResponse(data, params) {
   requireValue(object(data), "Expected JSON object");
   requireValue(data.schema_version === 3, "Unsupported schema_version; Scaffold ledger schema 3 required");
   requireValue(!Object.hasOwn(data, "error"), "Error in successful response");
-  if (params.operation === "artifact-put") {
+  if (params.operation === "artifact-put" || params.operation === "review-record") {
     requireValue(isReference(data.reference), "Invalid artifact reference response");
     return;
   }
