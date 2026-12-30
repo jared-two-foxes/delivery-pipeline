@@ -105,3 +105,11 @@ Conductor and Executor. A separate clean shell read the same completed task,
 instance and commit. The live preflight exited 1 for missing `OPENCODE_API_KEY`
 before execution. Live independent approval, automatic skill discovery and
 persistence across distinct hosted sessions remain unverified.
+
+## Claude cloud Stop hook
+
+The Claude cloud platform installs `~/.claude/stop-hook-git-check.sh`, which asks for uncommitted
+changes to be committed and pushed. Delivery keeps unreviewed work uncommitted between attempts,
+so Claude setup and resume add a guard that skips the hook while Scaffold reports an issue in
+progress in the current repository. Nothing reminds you to save that work during the issue. The
+platform owns the file: setup leaves it unchanged if it does not recognise it.
