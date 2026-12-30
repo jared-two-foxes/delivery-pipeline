@@ -2173,3 +2173,37 @@ test("remediation supplies a fresh scope without carrying approvals across edits
   assert.ok(second.obligations.some(o => o.id.startsWith("finding-")));
   assert.ok(second.obligations.some(o => o.id.startsWith("requirement:")));
 });
+
+test("dropping a repair note restarts automatic review but rejects a forced resume", integration, async t => {
+  const f = await fixture(t);
+  const check = { name: "environment check", command: [process.execPath, "-e", 'console.log("ready")'] };
+  const first = await executeAndCheckpoint({ ...f.args, checks: [
+    { ...check, command: ["pi-test-missing-shell-ENOENT"] }, ...f.args.checks,
+  ] }, f.context);
+  assert.equal(first.status, "BLOCKED");
+  process.env.EXPECTED_REVIEW_REQUIREMENTS = "*";
+  process.env.REVIEW_FIXTURE_STATUS = "INDETERMINATE";
+  process.env.REVIEW_FIXTURE_REASON = "LIMIT_EXCEEDED";
+  process.env.REVIEW_FIXTURE_CHECKPOINT = "1";
+  const repaired = await executeAndCheckpoint({
+    previousAttempt: first.evidence.reference, input: '{"operations":[]}',
+    checks: [check, ...f.args.checks],
+    contextUpdates: [{ kind: "repair_check", checkId: check.name, command: check.command,
+      reason: "Invoke the same environment check directly with Node because the shell is missing" }],
+  }, f.context);
+  assert.equal(repaired.conductor?.review?.reason, "LIMIT_EXCEEDED", repaired.message);
+  const retry = { previousAttempt: repaired.evidence.reference, input: '{"operations":[]}', reviewMaxTurns: 25 };
+  delete process.env.REVIEW_FIXTURE_CHECKPOINT;
+  process.env.REVIEW_FIXTURE_STATUS = "APPROVED";
+  const forced = await executeAndCheckpoint({ ...retry, reviewResume: true }, f.context);
+  assert.equal(forced.reason, "REVIEW_RESUME_UNAVAILABLE", forced.message);
+  assert.match(forced.message, /criteria or obligations changed/);
+  assert.equal(forced.evidence, undefined);
+  const fresh = await executeAndCheckpoint(retry, f.context, { invokeConductor: f.finalCommand });
+  assert.equal(fresh.status, "PASSED", fresh.message);
+  const record = await authenticateTaskEvidence(f.directory, fresh.evidence.reference, f.args.task);
+  assert.equal(record.args.reviewResume, false);
+  assert.equal(record.args.reviewResumeFrom, undefined);
+  assert.equal(record.args.reviewResumeDigest, undefined);
+  assert.doesNotMatch(await readFile(path.join(f.directory, ".git/trace"), "utf8"), /resumed/);
+});

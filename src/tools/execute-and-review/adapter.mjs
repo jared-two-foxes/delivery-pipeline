@@ -281,6 +281,10 @@ async function executeAttempt(args, context = {}, options = {}) {
   }
 }
 
+// Hydration runs both before authorization and at execution. Preserve the origin
+// of the provisional choice across those calls without accepting a caller flag.
+const automaticResumeCandidate = Symbol("automaticResumeCandidate");
+
 // The native delivery tool requires issue binding. This adapter also exposes the
 // current Conductor v2 pass for component-level invocation and contract tests.
 export async function hydrateContinuation(args, context) {
@@ -327,7 +331,8 @@ export async function hydrateContinuation(args, context) {
   const chain = args.reviewEscalationModels ?? previous.args.reviewEscalationModels
     ?? configuredReviewEscalation();
   if (chain !== undefined) args = { ...args, reviewEscalationModels: chain };
-  if (await automaticResume(args, previous)) args = { ...args, reviewResume: true };
+  if (await automaticResume(args, previous))
+    args = { ...args, reviewResume: true, [automaticResumeCandidate]: true };
   const { model: reviewModel } = continuationReviewModel({
     args, previousArgs: previous.args, previousResult: previous.result,
   });
@@ -365,7 +370,11 @@ export async function executeAndReview(args, context = {}, options = {}) {
     });
   }
   // Checkpoint arguments belong to the adapter: never take them from the caller or inherit them.
-  if (args) args = stripInternalReviewArgs(args);
+  const autoResume = args?.[automaticResumeCandidate];
+  if (args) {
+    args = stripInternalReviewArgs(args);
+    delete args[automaticResumeCandidate];
+  }
   if (options.issueWorkflowOnly && !args?.task)
     return outcome("BLOCKED", "PRECHECK", { reason: "ISSUE_REQUIRED" });
   if (!args?.task) {
@@ -453,6 +462,15 @@ export async function executeAndReview(args, context = {}, options = {}) {
         options,
       );
       args = delivery.args;
+      // Refreshing contract roles or dropping a one-attempt repair note can
+      // change the request. Compare the exact carried set a resume would use
+      // before choosing the model, checkpoint inputs or fresh-review evidence.
+      if (autoResume) {
+        const previous = delivery.records.at(-1);
+        const reviewCarried = resumedCarriedAssessments(previous, args);
+        if (currentIdentity({ ...args, reviewCarried }) !== currentIdentity(previous.args))
+          args = { ...args, reviewResume: false };
+      }
       if (
         Buffer.byteLength(args.requirements) >
         (args.reviewContextMaxBytes ?? 200000)
