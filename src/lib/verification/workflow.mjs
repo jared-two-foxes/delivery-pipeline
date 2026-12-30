@@ -50,7 +50,7 @@ export const reviewCondition = {
   program: process.execPath,
   args: [fileURLToPath(new URL("./review-condition.mjs", import.meta.url))],
 };
-export function guarded(name, program, args, files) {
+export function guarded(name, program, args, files, retainedInputs = []) {
   return {
     name,
     program: process.execPath,
@@ -62,10 +62,16 @@ export function guarded(name, program, args, files) {
         inputs: files.map(([file, contents]) => ({
           file,
           sha256: digest(contents),
-        })),
+        })).concat(retainedInputs),
       }),
     ],
   };
+}
+
+export function guardedReview(review, args) {
+  const retained = args.reviewResumeDigest
+    ? [{ file: args.reviewResumeFrom, sha256: args.reviewResumeDigest }] : [];
+  return guarded("review", review.program, review.args, review.files, retained);
 }
 
 export function reviewRequirements(args) {
@@ -112,7 +118,7 @@ export function taskReviewRequest(repository, args, directory, schema = REVIEW_R
 
 // Resume identity: the criteria, plus the obligations for a v2 request, so a resume after an obligation change
 // (a new finding, a closed one) is refused rather than continuing a review that answered different questions.
-function reviewResumeIdentity(inputs) {
+export function reviewResumeIdentity(inputs) {
   const criteria = criteriaIdentity(inputs.requirements);
   // With no obligations the identity is the criteria alone, as for v1.
   const obligations = inputs.review?.schema === REVIEW_REQUEST_V2 ? inputs.review.obligations : [];
@@ -163,7 +169,7 @@ export function authenticateWorkflow(workflow, request, args, repository) {
   const reviewProgram = JSON.parse(last.args[1]).program;
   const execution = executorStep(path.join(directory, "executor.json"), workflow.inputs.execution, executorProgram);
   const review = deliveryReviewStep(directory, args, workflow.inputs, reviewProgram);
-  const reviewInvocation = guarded("review", review.program, review.args, review.files);
+  const reviewInvocation = guardedReview(review, args);
   requireValue(
     [executorProgram, reviewProgram].every(
       (program) =>

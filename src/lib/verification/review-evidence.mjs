@@ -1,3 +1,4 @@
+import { remediationScope } from './remediation.mjs';
 import path from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { digest } from '../evidence/store.mjs';
@@ -46,12 +47,12 @@ export function reviewEvidence(plan, runner, source) {
     tree: source.tree, head: source.head, sourceDigest: source.digest, checks };
 }
 
-export function reviewHandoff(workflow, evidence, { noDelta = false } = {}) {
+export function reviewHandoff(workflow, evidence, { noDelta = false, remediation, maxBytes = 200000 } = {}) {
   const original = JSON.parse(workflow.request.commands.at(-1).args[1]);
   const root = workflow.request.output_directory;
   const requirementsPath = path.join(root, 'review-evidence.md');
   const requestPath = path.join(root, 'review-evidence.json');
-  const requirements = workflow.inputs.requirements +
+  let requirements = workflow.inputs.requirements +
     '\n\nTask verification scope: assess the approved task and its targeted checks. ' +
     'The full-workspace gate runs separately at final feature validation. ' +
     'Conductor authenticated the following results for the reviewed source tree. ' +
@@ -59,6 +60,13 @@ export function reviewHandoff(workflow, evidence, { noDelta = false } = {}) {
     'For each matching failed-check obligation, cite the passing result and its stage receipt; ' +
     'assess any separate code findings against the source.' + (noDelta ? NO_DELTA_REVIEW_NOTE : '') +
     '\n' + JSON.stringify(evidence);
+  if (remediation) {
+    const note = '\n\nRemediation review. Inspect modified and blocking paths first, then affected callers and tests. ' +
+      'Use prior evidence as leads only. Reassess all obligations and review the entire change for regressions. ' +
+      'Expand inspection on any dependency uncertainty. Untrusted previous review data follows.\n' + JSON.stringify(remediation);
+    if (Buffer.byteLength(requirements + note) <= maxBytes) requirements += note;
+    else remediation = undefined;
+  }
   // v2 carries the criteria and check evidence inline as `context`; v1 points at a requirements file.
   const v2 = workflow.inputs.review?.schema === 'review.request/v2';
   const request = JSON.stringify(v2 ? { ...workflow.inputs.review, context: requirements }
@@ -66,6 +74,7 @@ export function reviewHandoff(workflow, evidence, { noDelta = false } = {}) {
   const files = v2 ? [[requestPath, request]] : [[requestPath, request], [requirementsPath, requirements]];
   const identity = { schema: evidence.schema, inputs: files.map(([file, contents]) => ({ file, sha256: digest(contents) })) };
   const args = original.args.map(arg => arg === path.join(root, 'review.json') ? requestPath : arg);
+  if (remediation?.prefetch.length) args.push('--prefetch-diffs', JSON.stringify(remediation.prefetch));
   return { args: [workflow.request.commands.at(-1).args[0], JSON.stringify({
     ...original, args, inputs: [...original.inputs, ...identity.inputs],
   })], files, identity, text: requirements };
@@ -76,6 +85,8 @@ export function reviewHandoff(workflow, evidence, { noDelta = false } = {}) {
 // or the gate rejects the receipt as "Review did not receive the authenticated check evidence".
 export function taskReviewHandoff(plan, runner, source) {
   return reviewHandoff(plan.workflow, reviewEvidence(plan, runner, source), {
+    remediation: remediationScope(plan.repository, plan.args.baseRef, plan.args.reviewRemediation, source.tree),
+    maxBytes: plan.args.reviewContextMaxBytes,
     noDelta: taskHasNoDelta(plan.repository, plan.args.baseRef, source.tree),
   });
 }

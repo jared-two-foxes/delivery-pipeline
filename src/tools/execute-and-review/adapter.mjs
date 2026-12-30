@@ -2,6 +2,7 @@ import { checkEnvironment } from "../../lib/verification/stage-reuse.mjs";
 import { prepareDelivery, deliveryEvent } from "./delivery-context.mjs";
 import { DEFAULT_TASK_REVIEW_MODEL } from "../../lib/review/client.mjs";
 import { escalationChain } from "../../lib/review/adapter.mjs";
+import { automaticResume, currentIdentity } from "../../lib/review/recovery.mjs";
 import { continuationReviewModel } from "../../lib/review/escalation.mjs";
 import { resolveRoutes, routeModel, changeSize } from "../../lib/review/routing.mjs";
 import { stallDecision, infrastructureDecision, reviewEnvironment } from "./retry-policy.mjs";
@@ -19,6 +20,7 @@ import { validateBinding } from "../../lib/delivery-state/binding.mjs";
 import { snapshot, baselineMismatch } from "../../lib/git/snapshot.mjs";
 import { readEvidence, retainEvidence } from "../../lib/evidence/store.mjs";
 import { stripInternalReviewArgs, withReviewCheckpoint } from "../../lib/review/checkpoint.mjs";
+import { remediationBaseline } from "../../lib/verification/remediation.mjs";
 import { carriedAssessments, attemptNormalisations, resumedCarriedAssessments } from "../../lib/verification/carry-forward.mjs";
 import { retainAttempt } from "../../lib/evidence/attempts.mjs";
 import { ensureWorkDirectory } from "../../lib/git/workspace.mjs";
@@ -279,6 +281,10 @@ async function executeAttempt(args, context = {}, options = {}) {
   }
 }
 
+// Hydration runs both before authorization and at execution. Preserve the origin
+// of the provisional choice across those calls without accepting a caller flag.
+const automaticResumeCandidate = Symbol("automaticResumeCandidate");
+
 // The native delivery tool requires issue binding. This adapter also exposes the
 // current Conductor v2 pass for component-level invocation and contract tests.
 export async function hydrateContinuation(args, context) {
@@ -321,10 +327,12 @@ export async function hydrateContinuation(args, context) {
   if (args.requirements !== undefined && args.requirements !== previous.args.requirements)
     throw new Error("Use contextUpdates.add_obligation to extend retained requirements");
 
-  // A review that stopped without a verdict steps to the next model in the escalation chain.
+  // A productive checkpoint takes precedence over the configured escalation chain.
   const chain = args.reviewEscalationModels ?? previous.args.reviewEscalationModels
     ?? configuredReviewEscalation();
   if (chain !== undefined) args = { ...args, reviewEscalationModels: chain };
+  if (await automaticResume(args, previous))
+    args = { ...args, reviewResume: true, [automaticResumeCandidate]: true };
   const { model: reviewModel } = continuationReviewModel({
     args, previousArgs: previous.args, previousResult: previous.result,
   });
@@ -362,7 +370,11 @@ export async function executeAndReview(args, context = {}, options = {}) {
     });
   }
   // Checkpoint arguments belong to the adapter: never take them from the caller or inherit them.
-  if (args) args = stripInternalReviewArgs(args);
+  const autoResume = args?.[automaticResumeCandidate];
+  if (args) {
+    args = stripInternalReviewArgs(args);
+    delete args[automaticResumeCandidate];
+  }
   if (options.issueWorkflowOnly && !args?.task)
     return outcome("BLOCKED", "PRECHECK", { reason: "ISSUE_REQUIRED" });
   if (!args?.task) {
@@ -450,6 +462,15 @@ export async function executeAndReview(args, context = {}, options = {}) {
         options,
       );
       args = delivery.args;
+      // Refreshing contract roles or dropping a one-attempt repair note can
+      // change the request. Compare the exact carried set a resume would use
+      // before choosing the model, checkpoint inputs or fresh-review evidence.
+      if (autoResume) {
+        const previous = delivery.records.at(-1);
+        const reviewCarried = resumedCarriedAssessments(previous, args);
+        if (currentIdentity({ ...args, reviewCarried }) !== currentIdentity(previous.args))
+          args = { ...args, reviewResume: false };
+      }
       if (
         Buffer.byteLength(args.requirements) >
         (args.reviewContextMaxBytes ?? 200000)
@@ -461,12 +482,12 @@ export async function executeAndReview(args, context = {}, options = {}) {
         });
       // With no explicit or inherited review model, a configured size route may start the review higher.
       // The choice is retained in the args, so the attempt reconstructs and authenticates as usual.
-      if (args.reviewModel === undefined) {
+      if (args.reviewModel === undefined && !args.reviewResume) {
         const routed = routeModel(resolveRoutes(),
           await changeSize(repository, args.baseRef, ":working", args.requirements));
         if (routed) args = { ...args, reviewModel: routed };
       }
-      options.onReviewModel?.(args.reviewModel ?? DEFAULT_TASK_REVIEW_MODEL);
+      options.onReviewModel?.(args.reviewModel ?? DEFAULT_TASK_REVIEW_MODEL, args.reviewResume === true);
       checks = verificationChecks(args);
       args = {
         ...args,
@@ -622,7 +643,7 @@ export async function executeAndReview(args, context = {}, options = {}) {
       return outcome("BLOCKED", "PRECHECK", {
         repository,
         reason: "REVIEW_RESUME_UNAVAILABLE",
-        message: "Cannot continue the previous review: " + reviewArgs.problem + ". Nothing was applied; rerun without reviewResume to start the review over.",
+        message: "Cannot continue the previous review: " + reviewArgs.problem + ". Nothing was applied; rerun with reviewResume: false to start the review over.",
       });
     args = reviewArgs.args;
     // A verification-only retry over the previous attempt's unchanged tree and context keeps the requirement
@@ -635,6 +656,12 @@ export async function executeAndReview(args, context = {}, options = {}) {
         ? resumedCarriedAssessments(previousRecord, args)
         : carriedAssessments(previousRecord, args, before, instanceId);
       if (carried.length) args = { ...args, reviewCarried: carried };
+      if (args.reviewResumeFrom && currentIdentity(args) !== currentIdentity(previousRecord.args))
+        return outcome("BLOCKED", "PRECHECK", { repository, reason: "REVIEW_RESUME_UNAVAILABLE",
+          message: "Review criteria or obligations changed. Retry with reviewResume: false." });
+      const remediation = args.reviewResumeFrom ? previousRecord.args.reviewRemediation
+        : remediationBaseline(previousRecord, args, before, instanceId);
+      if (remediation) args = { ...args, reviewRemediation: remediation };
     }
     // Write intent before applying anything so a killed Pi session leaves the
     // original baseline, requirements and attempt count discoverable.

@@ -140,7 +140,11 @@ if (args.includes('--resume-from')) {
 }
 if (process.env.REVIEW_FIXTURE_CHECKPOINT && status === 'INDETERMINATE' && args.includes('--checkpoint'))
   fs.writeFileSync(value('--checkpoint'), JSON.stringify({ version: 1, stopped_by: 'kernel.session_limit_exceeded',
-    progress: { turns: 20 }, resume_identity: identity }));
+    turn: 20, tool_call_count: 12, completion_attempt_count: 0, history: [{}],
+    fingerprint_parts: { resume_identity: identity }, events: [
+      { event_type: 'kernel.tool_completed', details: JSON.stringify({ status:'Succeeded', tool:'read_diff' }) },
+      { event_type: 'kernel.session_limit_exceeded', details:'exceeded max turns (20)' }],
+    progress: { turns: 20, tool_calls: 12, distinct_tool_calls: 10, completion_attempts: 0 }, resume_identity: identity }));
 if (process.env.REVIEW_FIXTURE_MALFORMED) { console.log('{invalid JSON'); process.exit(0); }
 if (process.env.REVIEW_FIXTURE_TAMPER) {
   const file = path.join(path.dirname(value('--request')), '0.receipt.json');
@@ -150,7 +154,7 @@ console.log(JSON.stringify({ schema: 'review.result/v1', status, review_id: proc
   reason: status === 'INDETERMINATE' ? (process.env.REVIEW_FIXTURE_REASON ?? 'BUDGET_EXHAUSTED') : 'REVIEW_COMPLETED', obligation_assessments, completed_at: '2026-11-01T00:00:00Z',
   // Like review-cli on review.request/v2 when it stops before answering: every requested obligation is unanswered.
   ...(v2 && status === 'INDETERMINATE' && process.env.REVIEW_FIXTURE_UNANSWERED ? { unanswered_obligations: request.obligations.map(o => o.id) } : {}),
-  findings: status === 'CHANGES_REQUESTED' ? [{ severity: 'high', blocking: true, message: 'Correct the edge case' }] : [],
+  findings: status === 'CHANGES_REQUESTED' ? [{ severity: 'high', blocking: true, message: 'Correct the edge case', ...(process.env.REVIEW_FIXTURE_PATH ? {path: process.env.REVIEW_FIXTURE_PATH} : {}) }] : [],
   padding: 'x'.repeat(40000) }));
 process.exitCode = { APPROVED: 0, CHANGES_REQUESTED: 1, INDETERMINATE: 3 }[status];
 `;

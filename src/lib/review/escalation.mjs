@@ -9,12 +9,17 @@ export { MAX_ESCALATION_MODELS, validateEscalationModels } from "./client.mjs";
 // rate-limit, missing-engine and cancellation stops are environmental: another model cannot fix them.
 const ESCALATABLE_REASONS = new Set(["LIMIT_EXCEEDED", "BUDGET_EXHAUSTED", "SESSION_STALLED", "MODEL_FAILURE"]);
 
+export function canEscalate(review, costLimit) {
+  return review?.status === "INDETERMINATE" && ESCALATABLE_REASONS.has(review.reason) &&
+    !(review.reason === "BUDGET_EXHAUSTED" && costLimit != null);
+}
+
 // The review of a finished attempt, wherever the receipt retained it.
 const reviewOf = result => (result?.conductor ?? result?.actualResult?.conductor)?.review;
 
 export function reviewStoppedIncomplete(result) {
   const review = reviewOf(result);
-  return review?.status === "INDETERMINATE" && ESCALATABLE_REASONS.has(review.reason);
+  return canEscalate(review);
 }
 
 /**
@@ -25,10 +30,11 @@ export function reviewStoppedIncomplete(result) {
 export function continuationReviewModel({ args, previousArgs, previousResult }) {
   const current = previousArgs.reviewModel ?? DEFAULT_TASK_REVIEW_MODEL;
   if (args.reviewModel !== undefined) return { model: args.reviewModel, escalated: false };
-  if (args.reviewResume === true || !reviewStoppedIncomplete(previousResult))
+  if (args.reviewResume === true || !canEscalate(reviewOf(previousResult), previousArgs.reviewMaxCostUsd))
     return { model: previousArgs.reviewModel, escalated: false };
   const chain = args.reviewEscalationModels ?? previousArgs.reviewEscalationModels ?? [];
-  const next = chain[chain.indexOf(current) + 1];
+  const unique = [...new Set(chain)];
+  const next = unique[unique.indexOf(current) + 1];
   return next === undefined
     ? { model: previousArgs.reviewModel, escalated: false }
     : { model: next, escalated: true, from: current };

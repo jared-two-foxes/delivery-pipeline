@@ -6,6 +6,7 @@ import { executorExecutable, executorInput, executorStep } from "../../lib/execu
 import { deliveryReviewSettings, reviewExecutable } from "../../lib/review/client.mjs";
 import {
   guarded,
+  guardedReview,
   reviewRequirements,
   taskReviewRequest,
   deliveryReviewStep,
@@ -46,7 +47,7 @@ export async function prepareWorkflow(repository, root, args, checks) {
   const request = conductorRequest(repository, directory, [
     guarded("executor", execution.program, execution.args, execution.files),
     ...checks,
-    { ...guarded("review", review.program, review.args, review.files), success_condition: reviewCondition },
+    { ...guardedReview(review, args), success_condition: reviewCondition },
   ]);
   return { request, inputs };
 }

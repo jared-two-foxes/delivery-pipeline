@@ -3,7 +3,8 @@
 // every turn and when it stops early; a later review given `--resume-from` continues from there under
 // whatever limits it is invoked with. Limits are cumulative, so raising --max-tool-calls grants exactly
 // the extra headroom. This module only decides whether a retained checkpoint may be resumed.
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, lstat } from "node:fs/promises";
 import path from "node:path";
 
 export const REVIEW_CHECKPOINT_FILE = "review-checkpoint.json";
@@ -20,6 +21,15 @@ const RESUMABLE_STOPS = new Set([
 
 /** The checkpoint a review stage in `outputDirectory` would have written, if it wrote one. */
 export const reviewCheckpointPath = (outputDirectory) => path.join(outputDirectory, REVIEW_CHECKPOINT_FILE);
+
+// The receipt binds the exact conversation before it can become an automatic input.
+export async function checkpointDigest(directory) {
+  try {
+    const file = reviewCheckpointPath(directory);
+    if (!(await lstat(file)).isFile()) return;
+    return createHash("sha256").update(await readFile(file)).digest("hex");
+  } catch { return undefined; }
+}
 
 /**
  * Read a retained checkpoint's summary. Returns { stoppedBy, progress } for a resumable checkpoint, or
@@ -56,7 +66,7 @@ export async function inspectReviewCheckpoint(file) {
  * (hydration spreads the previous attempt's retained args). Call this before anything validates them.
  */
 export function stripInternalReviewArgs(args) {
-  const { reviewCheckpoint: _checkpoint, reviewResumeFrom: _resumeFrom, reviewCarried: _carried, ...rest } = args;
+  const { reviewCheckpoint: _checkpoint, reviewResumeFrom: _resumeFrom, reviewCarried: _carried, reviewRemediation: _remediation, reviewResumeDigest: _digest, ...rest } = args;
   return rest;
 }
 
@@ -87,5 +97,8 @@ export async function withReviewCheckpoint(args, readPrevious) {
   const file = reviewCheckpointPath(directory);
   const checkpoint = await inspectReviewCheckpoint(file);
   if (checkpoint.problem) return { problem: checkpoint.problem };
-  return { args: { ...next, reviewResumeFrom: file }, resumed: checkpoint };
+  const sha = previous.reviewCheckpointDigest;
+  if (sha && sha !== await checkpointDigest(directory))
+    return { problem: "the retained review checkpoint changed since the attempt" };
+  return { args: { ...next, reviewResumeFrom: file, ...(sha ? { reviewResumeDigest: sha } : {}) }, resumed: checkpoint };
 }
