@@ -4,7 +4,7 @@ export type ScaffoldOperation =
   | "design-finish" | "design-reopen" | "checkpoint-record" | "issue-resume"
   | "summary" | "issue" | "select" | "design-select" | "delivery-record"
   | "direction-approve" | "design-revise" | "attempt-record" | "history-foreign"
-  | "history-rewrite" | "failure-record" | "artifact-put" | "artifact-get"
+  | "history-rewrite" | "failure-record" | "review-record" | "artifact-put" | "artifact-get"
   | "requirements" | "evidence-record" | "evidence-equivalence";
 
 export interface IssueBinding {

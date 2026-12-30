@@ -1,4 +1,4 @@
-// Native Pi delivery: Executor, checks, Review and verified Git commit in ONE
+// Native Pi delivery: Executor, checks and verified Git commit in ONE
 // Conductor command list. Recovery may invoke a commit-only list.
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -100,7 +100,7 @@ export async function executeAndCheckpoint(args, context = {}, options = {}) {
     };
   }
   try {
-    args = await hydrateContinuation(args, context);
+    args = await hydrateContinuation(args, context, options);
   } catch (error) {
     return continuationBlocked(
       error.code?.startsWith("CONTINUATION_")

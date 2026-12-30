@@ -8,9 +8,7 @@ call `continue_execution` with the continuation reference.
 
 Inspect the returned receipt with `inspect_issue_attempt`; use its minimal `continuation`
 receipt reference and supply new operations against the current source. The prior
-attempt's `after` snapshot includes successfully applied edits even when checks
-or Review failed. Keep `baseRef` at the original HEAD: the review covers the entire
-cumulative diff. Do not reset files, delete receipts, reinitialize Scaffold, or
+attempt's `after` snapshot includes successfully applied edits even when checks failed. Keep `baseRef` at the original HEAD across corrections. Do not reset files, delete receipts, reinitialize Scaffold, or
 checkpoint unverified work. Do not replay already-applied operations or add identity
 edits for unchanged files. Use `{"operations":[]}` for a checks-only retry.
 
@@ -19,8 +17,7 @@ the named checks in order and supply `contextUpdates` with `kind: "repair_check"
 the original `checkId`, repaired `command` argv and `reason` explaining the failure
 and equivalent coverage. This permits command changes,
 not removing/renaming/reordering checks or changing success conditions. Keep the
-original criteria and constraints retained. The repair reason and plan reach independent
-Review and are retained in the authenticated attempt chain. Never change a command
+original criteria and constraints retained. The repair reason and plan are retained in the authenticated attempt chain. Never change a command
 to hide a failing test; scoping away from a failure proven pre-existing at the baseline is the one
 exception (see [baseline evidence](checks.md#pre-existing-failures)). A changed verification contract requires explicit Design
 recovery. Prefer direct executable/argv commands; when shell syntax is essential,
@@ -51,27 +48,17 @@ propose_addressed, repair_check, add_check and diagnose. Supply a reason per upd
 After an approved redesign and authenticated issue resume, use
 `repair_check` with `checkId`, `useMeaningfulTestEvaluator: true` and `reason`
 to replace a malformed evaluator for a recognized test runner. Inherit the exact
-commands and check order. Conductor runs the repaired check before review.
+commands and check order. Conductor runs the repaired check before checkpointing.
 Original criteria remain immutable in the review context; material scope changes
 and obligation removal go through Design approval. Findings have stable IDs;
-propose_addressed is an author claim, never independent verification. Review must
-explicitly assess every open obligation before checkpointing.
+propose_addressed is an author claim, never independent verification.
 
-The review context lists the canonical feature requirements this issue contributes to or
-verifies (`requirements`, ids `requirement:<id>` with its roles) and those assigned to other
-issues (`deferredRequirements`, context only). Each required id needs a `verified` assessment
-with evidence in this attempt's review; `not_applicable`, `unresolved` or a missing assessment
-blocks the checkpoint, and the result names the id. Never work around this with an obligation,
-an amendment or a rationale: canonical requirements cannot be amended here. If a requirement is
-mapped to the wrong issue, correct the mapping through the issue design. On success the native
-tools record the requirement evidence in Scaffold before completion; never call Scaffold for it.
-`REQUIREMENT_SCOPE_CHANGED` at finalization means the mapping changed after review: run the issue
-again under the current design. See src/tools/execute-and-review/docs/requirement-traceability.md.
-Feature objective and constraint items carry a role for the issue: `owned` ones are obligations held
-to the same rule; `inherited` constraints must not be broken (a breach is an ordinary blocking finding);
-`deferred` items and work a sibling owns need no response. A review note about missing sibling work
-is informational: do not annotate or correct for it. If an item is owned by the wrong issue, fix the
-`feature_ownership` mapping through the issue design.
+Task checkpoints bind checks-only evidence to the current canonical requirements
+and roles. Never mark an obligation independently verified. If the requirement
+mapping changes before finalization, run the issue again under the current design.
+Correct mapping errors through Design. Preserve inherited constraints and leave
+deferred items to their owners. A later independent feature review assesses all
+requirements, owned objectives and constraints, and open findings together.
 
 Empty operations support verification-only continuation. Optional
 checkEnvironmentInputs declares non-secret files, variables and executables for
@@ -98,8 +85,7 @@ for additional coverage. Every update needs a reason. Removing obligations or
 material scope changes requires the explicit Design/approval transition.
 
 A proposed_addressed claim never closes a finding. Independent Review must return
-an explicit verified assessment for each open stable obligation ID, as part of each
-issue's own review.
+an explicit verified assessment for each open stable obligation ID, during independent feature review.
 
 Use checkEnvironmentInputs only when all relevant inputs of deterministic checks
 can be measured; otherwise omit it and rerun checks. No secrets belong in this
@@ -123,7 +109,4 @@ no attempt exists. When a blocker comes from an obligation the agent itself reco
 (not from the ticket or from Scaffold state), say so. Only that exceptional
 delta requests user confirmation. Apply its returned reference through
 contextUpdates.apply_amendment; originals and invocation history remain retained,
-and replacement behavior requires independent verification. For environment-only
-credential rotation use `continue_execution` and `reviewProbe` with empty operations; failed probes are bounded
-and throttled. Oversized review context can resume with an explicit
-reviewContextMaxBytes allowance increase without dropping obligations.
+and replacement behavior requires independent verification.

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, writeFile, rm, lstat, readlink } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import path from 'node:path';
-import { reviewRequest, reviewStep, validateReviewResult } from './client.mjs';
+import { reviewRequestV2, reviewRequest, reviewStep, validateReviewResult } from './client.mjs';
 import { resolveRoutes, routeModel, changeSize } from './routing.mjs';
 import { recordReview, numericUsage } from './telemetry.mjs';
 export { validateReviewResult } from './client.mjs';
@@ -181,9 +181,12 @@ async function reviewOnce(args, context, options, attempt = 0) {
     temp = await mkdtemp(path.join(tmpdir(), 'pi-review-'));
     const requirementsPath = path.join(temp, 'requirements.md');
     const requestPath = path.join(temp, 'request.json');
-    const request = reviewRequest(repository, base, head, requirementsPath);
+    const request = args.obligations
+      ? reviewRequestV2({ repository, base, head, context: args.requirements, obligations: args.obligations })
+      : reviewRequest(repository, base, head, requirementsPath);
     const step = reviewStep(requestPath, request, args.requirements, settings,
       { program: options.executable ?? undefined, prefixArgs: options.prefixArgs ?? [] });
+    if (options.prefetch?.length) step.args.push('--prefetch-diffs', JSON.stringify(options.prefetch));
     for (const [file, contents] of step.files) await writeFile(file, contents, { mode: 0o600 });
     const output = await run(step.program, step.args, { cwd: repository, signal: context.abort,
       timeout: options.timeoutMs ?? (budget + 10) * 1000, env: await reviewEnvironment() });

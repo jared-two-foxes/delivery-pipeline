@@ -57,7 +57,7 @@ export async function decideStep({ state, action }, {
  *   signal?:AbortSignal})=>Promise<void|{cancelled:boolean}|{question:string}|import('./outcome.mjs').SessionOutcome>} Handler
  * @param {{inspect:()=>Promise<{featureId?:string, context?:object, state:State|null,
  *   action:import('./contract.mjs').DeliveryAction}>, handlers:Record<string, Handler>, retryFrom?:string,
- *   max:number, signal?:AbortSignal, onMetrics?:Function,
+ *   max:number, signal?:AbortSignal, onMetrics?:Function, onAction?:Function,
  *   verify?:(state:State)=>Promise<import('./contract.mjs').DeliveryResult>}} options
  * @returns {Promise<import('./contract.mjs').ExecutionOutcome>}
  */
@@ -65,7 +65,7 @@ export function dispatchDelivery(options) {
   return measureRun(options.onMetrics, () => dispatch(options));
 }
 
-async function dispatch({ inspect, handlers, max, signal, verify, retryFrom }) {
+async function dispatch({ inspect, onAction, handlers, max, signal, verify, retryFrom }) {
   const completed = [];
   /** @type {'inspect'|'execute'|'reconcile'} */
   let stage = 'inspect';
@@ -102,6 +102,7 @@ async function dispatch({ inspect, handlers, max, signal, verify, retryFrom }) {
       if (seen.has(key)) return { kind: 'interrupted', reason: 'stalled', action, completed };
       seen.add(key);
       stage = 'execute';
+      onAction?.(action.kind);
       const session = await timed('actions', action.kind, () => decision.handler({
         featureId, action: { ...action }, context: current.context,
         binding: state && { branch: state.branch, featureBaseRef: state.baseline,

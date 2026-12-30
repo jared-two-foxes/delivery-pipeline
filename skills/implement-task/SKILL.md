@@ -2,7 +2,7 @@
 name: implement-task
 description: >
   Implement one existing Scaffold issue through bounded Executor/Conductor attempts,
-  targeted checks, independent review, correction and verified checkpoint.
+  targeted checks, correction and verified checkpoint.
 ---
 
 # Implement one task
@@ -12,7 +12,7 @@ For checkpoint, recovery or resume, go directly to the matching section
 below and return after that action. Never select another issue. For a
 standalone request require an unambiguous `featureId` and `taskId`. Match bare
 tool names to the host's delivery tools or use the [CLI](../../docs/codex-cloud.md).
-Stop on missing prerequisites or a failed review preflight.
+Stop on missing implementation prerequisites. Never invoke independent review during implementation.
 
 ## Reconstruct the assignment
 
@@ -62,7 +62,7 @@ for parents. Reserve full project checks for the feature gate. Consult
 broad suites or baseline failures. Never weaken the plan to get a pass.
 
 Inspect actual output with `inspect_conductor_evidence` when truncated.
-Require meaningful checks, independent APPROVED review and the exact reviewed
+Require meaningful checks and a checkpoint of the exact tested
 tree. Only `stage: COMMITTED` establishes completion. Return the checkpoint
 and nextBaseRef. Do not repeat automatic completion or commit.
 

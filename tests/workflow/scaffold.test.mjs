@@ -35,6 +35,7 @@ const params = operation => ({ operation, feature_id: 'F1',
     'evidence-record': { payload: { feature_id: 'F1', instance_id: 'instance', requirement: 'R1', role: 'verify', result: 'PASSED', basis: 'independent-review',
       receipt: 'sha256:' + 'a'.repeat(64), tree: 'b'.repeat(40), binding: 'c'.repeat(64), design: 'sha256:' + 'd'.repeat(64), reference: 'sha256:' + 'e'.repeat(64) } },
     'evidence-equivalence': { payload: { requirement: 'R1', role: 'contribute', receipt: 'sha256:' + 'a'.repeat(64), tree: 'b'.repeat(40), reference: 'sha256:' + 'e'.repeat(64) } },
+    'review-record': { payload: { reference: 'sha256:' + 'c'.repeat(64) } },
     'artifact-put': { payload: { receipt: 1 } },
     'artifact-get': { payload: { reference: 'sha256:' + 'c'.repeat(64) } },
     'issue-resume': { payload: { reference: 'sha256:' + 'e'.repeat(64), handoff: 'sha256:' + 'f'.repeat(64) } } }[operation] ?? {}),
@@ -46,7 +47,7 @@ function response(operation) {
       coverage: { complete: false, problems: ['R1: missing verifier (no issue verifies it)'], plan_status: 'unrecorded', plan_digest: 'a'.repeat(64), recorded_plan_digest: null },
       counts: { total: 1, mapped: 0, unmapped: 1, unmapped_ids: ['R1'] },
       requirements: [{ id: 'R1', text: 'Feature works', mapped: false, missing: ['verify'], contributors: [], verifiers: [], problems: [] }] }) };
-  if (operation === 'artifact-put') return { code: 0, stdout: JSON.stringify({ schema_version: 3, reference: 'sha256:' + 'c'.repeat(64) }), stderr: '' };
+  if (operation === 'artifact-put' || operation === 'review-record') return { code: 0, stdout: JSON.stringify({ schema_version: 3, reference: 'sha256:' + 'c'.repeat(64) }), stderr: '' };
   if (operation === 'artifact-get') return { code: 0, stdout: JSON.stringify({ schema_version: 3, artifact: { receipt: 1 } }), stderr: '' };
   if (['summary', 'issue', 'select', 'design-select'].includes(operation)) {
     const summary = { id: 'F1', design_ref: feature.design_ref, phase: 'implement', task_revision: 1, state_digest: 'a'.repeat(64), counts: { pending: 1 }, baseline: feature.baseline, branch: feature.branch,
@@ -112,7 +113,7 @@ test('operations use Scaffold\'s grouped command paths', () => {
     list: 'internal snapshot', requirements: 'requirements',
     ...Object.fromEntries(['direction-approve', 'issue-resume', 'checkpoint-record', 'delivery-record',
       'attempt-record', 'evidence-record', 'evidence-equivalence', 'history-foreign', 'history-rewrite',
-      'failure-record', 'artifact-put', 'artifact-get', 'validation-start', 'validation-record',
+      'failure-record', 'review-record', 'artifact-put', 'artifact-get', 'validation-start', 'validation-record',
       'validation-invalidate', 'validation-accept'].map(action => [action, 'internal ' + action])),
   };
   for (const [operation, command] of Object.entries(expected))

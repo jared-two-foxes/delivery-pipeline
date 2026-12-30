@@ -59,7 +59,6 @@ function refreshManagedCredentials() {
     }
   } catch {}
 }
-refreshManagedCredentials();
 
 const SHA = /^[0-9a-f]{40}$/i;
 const MAX_WORKFLOW_TIMEOUT_MS = 2147483647;
@@ -105,14 +104,14 @@ async function requireIssueBinding(directory, scaffoldOptions) {
  * prepares their input files in Git metadata and validates the resulting protocol.
  */
 async function executeAttempt(args, context = {}, options = {}) {
-  refreshManagedCredentials();
+  if (!args.checksOnly) refreshManagedCredentials();
   let repository;
   try {
     if (
       !args ||
       typeof args.requirements !== "string" ||
       !args.requirements.trim() ||
-      Buffer.byteLength(args.requirements) >
+      !args.checksOnly && Buffer.byteLength(args.requirements) >
         (args.reviewContextMaxBytes ?? 200000)
     )
       throw new Error(
@@ -287,7 +286,7 @@ const automaticResumeCandidate = Symbol("automaticResumeCandidate");
 
 // The native delivery tool requires issue binding. This adapter also exposes the
 // current Conductor v2 pass for component-level invocation and contract tests.
-export async function hydrateContinuation(args, context) {
+export async function hydrateContinuation(args, context, { checksOnly = false } = {}) {
   if (args?.verificationRepairReason !== undefined)
     throw new Error("Use contextUpdates.repair_check for verification repairs");
   if (args?.previousAttempt === undefined) return args;
@@ -327,15 +326,17 @@ export async function hydrateContinuation(args, context) {
   if (args.requirements !== undefined && args.requirements !== previous.args.requirements)
     throw new Error("Use contextUpdates.add_obligation to extend retained requirements");
 
-  // A productive checkpoint takes precedence over the configured escalation chain.
-  const chain = args.reviewEscalationModels ?? previous.args.reviewEscalationModels
-    ?? configuredReviewEscalation();
-  if (chain !== undefined) args = { ...args, reviewEscalationModels: chain };
-  if (await automaticResume(args, previous))
-    args = { ...args, reviewResume: true, [automaticResumeCandidate]: true };
-  const { model: reviewModel } = continuationReviewModel({
-    args, previousArgs: previous.args, previousResult: previous.result,
-  });
+  let reviewModel;
+  if (!checksOnly) {
+    const chain = args.reviewEscalationModels ?? previous.args.reviewEscalationModels
+      ?? configuredReviewEscalation();
+    if (chain !== undefined) args = { ...args, reviewEscalationModels: chain };
+    if (await automaticResume(args, previous))
+      args = { ...args, reviewResume: true, [automaticResumeCandidate]: true };
+    reviewModel = continuationReviewModel({
+      args, previousArgs: previous.args, previousResult: previous.result,
+    }).model;
+  }
 
   return {
     ...previous.args,
@@ -360,7 +361,7 @@ function configuredReviewEscalation() {
 
 export async function executeAndReview(args, context = {}, options = {}) {
   try {
-    args = await hydrateContinuation(args, context);
+    args = await hydrateContinuation(args, context, options);
   } catch (error) {
     if (isBroadCheckError(error)) return broadCheckOutcome(error);
     // Keep the specific continuation code the error carries; only an unclassified error is a generic evidence problem.
@@ -392,7 +393,8 @@ export async function executeAndReview(args, context = {}, options = {}) {
   let repository, before, request, response, boundaryPath, workflow, delivery, instanceId;
   let attempt = 1;
   try {
-    const chain = args.reviewEscalationModels ?? configuredReviewEscalation();
+    if (options.checksOnly) args = { ...args, checksOnly: true, reviewResume: false };
+    const chain = args.checksOnly ? undefined : args.reviewEscalationModels ?? configuredReviewEscalation();
     if (chain !== undefined) args = { ...args, reviewEscalationModels: chain };
     validateBinding(args.task);
     if (options.issueWorkflowOnly)
@@ -465,14 +467,14 @@ export async function executeAndReview(args, context = {}, options = {}) {
       // Refreshing contract roles or dropping a one-attempt repair note can
       // change the request. Compare the exact carried set a resume would use
       // before choosing the model, checkpoint inputs or fresh-review evidence.
-      if (autoResume) {
+      if (autoResume && !args.checksOnly) {
         const previous = delivery.records.at(-1);
         const reviewCarried = resumedCarriedAssessments(previous, args);
         if (currentIdentity({ ...args, reviewCarried }) !== currentIdentity(previous.args))
           args = { ...args, reviewResume: false };
       }
       if (
-        Buffer.byteLength(args.requirements) >
+        !args.checksOnly && Buffer.byteLength(args.requirements) >
         (args.reviewContextMaxBytes ?? 200000)
       )
         return outcome("BLOCKED", "PAUSED", {
@@ -482,23 +484,23 @@ export async function executeAndReview(args, context = {}, options = {}) {
         });
       // With no explicit or inherited review model, a configured size route may start the review higher.
       // The choice is retained in the args, so the attempt reconstructs and authenticates as usual.
-      if (args.reviewModel === undefined && !args.reviewResume) {
+      if (!args.checksOnly && args.reviewModel === undefined && !args.reviewResume) {
         const routed = routeModel(resolveRoutes(),
           await changeSize(repository, args.baseRef, ":working", args.requirements));
         if (routed) args = { ...args, reviewModel: routed };
       }
-      options.onReviewModel?.(args.reviewModel ?? DEFAULT_TASK_REVIEW_MODEL, args.reviewResume === true);
+      if (!args.checksOnly) options.onReviewModel?.(args.reviewModel ?? DEFAULT_TASK_REVIEW_MODEL, args.reviewResume === true);
       checks = verificationChecks(args);
       args = {
         ...args,
-        reviewEnvironment: await reviewEnvironment(args),
+        reviewEnvironment: args.checksOnly ? null : await reviewEnvironment(args),
         checkEnvironment: await checkEnvironment(
           repository,
           args.checkEnvironmentInputs,
         ),
       };
       const stalled = stallDecision(delivery.records, args);
-      const infra = infrastructureDecision(
+      const infra = args.checksOnly ? null : infrastructureDecision(
         delivery.records,
         args.reviewEnvironment,
         Date.now(),
@@ -636,7 +638,7 @@ export async function executeAndReview(args, context = {}, options = {}) {
     // Ask review-cli to checkpoint, and when the caller asked to continue the previous review, find
     // that attempt's checkpoint. The path is derived from retained evidence, never taken from the
     // caller, and is part of the retained args so the command list can be reconstructed exactly.
-    const reviewArgs = await withReviewCheckpoint(args, (reference) =>
+    const reviewArgs = args.checksOnly ? { args } : await withReviewCheckpoint(args, (reference) =>
       readEvidence(repository, reference),
     );
     if (reviewArgs.problem)
@@ -650,7 +652,7 @@ export async function executeAndReview(args, context = {}, options = {}) {
     // assessments that attempt's review verified, and asks this review only about the rest. A resumed review
     // continues the previous attempt's conversation, which was asked exactly what that attempt did not carry, so
     // it keeps exactly that attempt's carried set: the request, and so the resume identity, stay the same.
-    if (args.previousAttempt) {
+    if (!args.checksOnly && args.previousAttempt) {
       const previousRecord = await readEvidence(repository, args.previousAttempt);
       const carried = args.reviewResumeFrom
         ? resumedCarriedAssessments(previousRecord, args)

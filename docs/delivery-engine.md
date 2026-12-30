@@ -315,11 +315,20 @@ specific to the repository. Keep secrets out of this object.
 
 All fields are required. Unknown fields or malformed settings stop the run.
 Approval is mandatory. The engine rejects the default and protected branches.
-Implementation sessions get the checkpoint settings for the normal reviewed
+Implementation sessions get the checkpoint settings for the checks-only
 commit. Pending checkpoints use the authenticated finalization tool directly.
 The engine runs final build and test commands without a new session, and checks
 the retained plan again before returning a result. Changed commands or markers
 require fresh validation. An existing pass with a different plan stops delivery.
+
+In Pi, `/implement` stops after the current feature checks pass. `/delivery`
+and its alias `/deliver` also run an independent review over the original
+baseline through HEAD. A changes-requested result can start a corrective design
+session for the whole batch. Every corrective issue uses the normal implementation
+engine, then the feature checks and independent review run again. `maxRetries`
+also caps the number of corrective batches per delivery invocation. With no
+policy the cap is three. An unchanged HEAD or indeterminate review stops the loop.
+The standalone `/review` command records findings and never starts a correction.
 
 Both limits are integers from 0 to 65535. With `maxRetries: 1`, a blocked
 first attempt can be retried only with its exact `--retry-from` reference.

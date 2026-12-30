@@ -6,8 +6,9 @@
 
 `index.ts` registers `execute_and_review`, `continue_execution` and delivery inspection and approval tools.
 The workflow in `delivery.mjs`, `adapter.mjs`, and `pipeline.mjs` owns task
-binding, continuation, and one execution/check/review pass. `workflow.mjs`
-prepares Executor and Review inputs. Shared verification authenticates their results.
+binding, continuation and one execution/check pass. Native task tools use checks-only
+receipts. Historical reviewed attempts retain their original authentication rules.
+Pi runs independent assessment through `/review` or after full checks in `/delivery`.
 
 The workflow uses the sibling [Conductor client](../../../pi/conductor/README.md) to run
 the plan. The Executor and [Review](../review/README.md) clients describe their
@@ -67,7 +68,7 @@ single attempt.
 | Document | Covers |
 |---|---|
 | [Caller-selected task verification](docs/verification-checks.md) | The `checks` list, read-only checks, broad-check guardrail, how verification results gate a checkpoint |
-| [Conductor v2 protocol](docs/conductor-protocol.md) | How `execute_and_review` becomes one Conductor request, the automatic post-review commit, result translation, current limits |
+| [Conductor v2 protocol](docs/conductor-protocol.md) | How `execute_and_review` becomes one Conductor request, the automatic checkpoint, result translation, current limits |
 | [Continuing a review that hit a limit](docs/review-resume.md) | `reviewResume`, checkpoints and the conditions under which resuming is refused |
 | [Task receipts and checkpoint preflight](docs/task-receipts.md) | Task binding, content-addressed receipts, `repair_check`, check evidence given to independent review |
 | [Feature validation](docs/feature-validation.md) | `validate_feature`, and the precondition cache it uses |

@@ -1,3 +1,8 @@
+import { authenticateIssueMutation } from "../../src/lib/verification/issue-mutation.mjs";
+import { runReviewedDelivery } from "../../src/reviewed-delivery.mjs";
+import { inspectDelivery } from "../../src/delivery.mjs";
+import { reviewFeature } from "../../src/independent-review.mjs";
+import { authorizedFeatureChecks } from "../../src/tools/feature-validation/tools.mjs";
 import { retainedDecisions } from "../../src/lib/evidence/operator-decisions.mjs";
 import { createValidator, deliveryTools } from "../../src/registry.mjs";
 import { createInvoker } from "../../src/lib/host/invocation.mjs";
@@ -136,7 +141,7 @@ async function fixture(t, { requirements: featureRequirements = [{ id: "R1", tex
   const call = async (operation, rest = {}) => {
     const response = await scaffoldTasks(
       { operation, feature_id: "F", ...rest },
-      context,
+      context, { authorizeIssueMutation: authenticateIssueMutation },
     );
     assert.equal(response.ok, true, JSON.stringify(response));
     return response.data;
@@ -2125,13 +2130,13 @@ test("headless continuation corrects an exact-text mismatch without replay", int
   assert.equal(resumed.details?.stage, "COMMITTED", resumed.content[0].text);
   assert.equal(f.git("show", "HEAD:source.txt"), "prefix: after");
   assert.equal(f.git("rev-parse", "HEAD^"), f.base);
-  assert.equal(await readFile(path.join(f.directory, ".git/trace"), "utf8"), "mismatch\nexecutor\ncheck\nreview\n");
+  assert.equal(await readFile(path.join(f.directory, ".git/trace"), "utf8"), "mismatch\nexecutor\ncheck\n");
   assert.equal(resumed.details.evidence.attempt, 2);
   const original = await readEvidence(f.directory, previousAttempt);
   const record = await authenticateTaskEvidence(f.directory, resumed.details.evidence.reference, f.args.task);
   assert.equal(record.args.previousAttempt, previousAttempt);
   assert.equal(record.args.input, retry.input);
-  assert.equal(record.result.conductor.review.status, "APPROVED");
+  assert.equal(record.result.conductor.review, null);
   assert.equal(record.result.conductor.checks[0].status, "PASSED");
   assert.deepEqual(record.args.checks, original.args.checks);
   assert.deepEqual(record.args.deliveryContext.obligations, original.args.deliveryContext.obligations);
@@ -2206,4 +2211,96 @@ test("dropping a repair note restarts automatic review but rejects a forced resu
   assert.equal(record.args.reviewResumeFrom, undefined);
   assert.equal(record.args.reviewResumeDigest, undefined);
   assert.doesNotMatch(await readFile(path.join(f.directory, ".git/trace"), "utf8"), /resumed/);
+});
+
+test("implementation commits checks-only evidence without a reviewer", integration, async t => {
+  const f = await fixture(t);
+  const reviewer = process.env.REVIEW_CLI_BIN;
+  process.env.REVIEW_CLI_BIN = "/missing-review-cli";
+  const invoke = createInvoker(deliveryTools(), { cwd: f.directory, validate: createValidator() });
+  const result = (await invoke("execute_and_review", f.args)).details;
+  assert.equal(result.stage, "COMMITTED", JSON.stringify(result));
+  const record = await readEvidence(f.directory, result.evidence.reference);
+  assert.equal(record.result.conductor.review, null);
+  assert.equal(record.result.conductor.phase, "verification");
+  assert.equal(record.request.commands.some(c => c.name === "review"), false);
+  const validation = await authorizedFeatureChecks({
+    featureId: "F", designRef: f.args.task.designRef, branch: "feature/automatic",
+    featureBaseRef: f.base, headRef: result.nextBaseRef,
+    buildCommand: [process.execPath, "-e", 'console.log("build passed")'],
+    testCommand: [process.execPath, "-e", 'console.log("3 tests passed")'],
+    testSuccessPattern: "3 tests passed",
+  }, { cwd: f.directory });
+  assert.equal(validation.status, "PASSED", JSON.stringify(validation));
+  process.env.REVIEW_CLI_BIN = reviewer;
+  process.env.EXPECTED_REVIEW_REQUIREMENTS = "*";
+  process.env.REVIEW_FIXTURE_STATUS = "CHANGES_REQUESTED";
+  const rejected = await reviewFeature(f.directory, "F");
+  assert.equal(rejected.status, "changes requested");
+  assert.equal(rejected.open.length, 1);
+  process.env.REVIEW_FIXTURE_STATUS = "APPROVED";
+  process.env.REVIEW_FIXTURE_V2_GATE = "1";
+  const reviewed = await reviewFeature(f.directory, "F");
+  assert.equal(reviewed.status, "approved", JSON.stringify(reviewed));
+  const feature = (await f.call("list")).feature;
+  assert.equal(feature.validation.status, "checked");
+  assert.deepEqual(feature.reviews, [rejected.reference, reviewed.reference]);
+  assert.deepEqual(reviewed.open, []);
+  const retained = await readFeatureEvidence(f.directory, reviewed.reference);
+  assert.ok(retained.obligations.some(o => o.id === rejected.open[0].id));
+  assert.equal(f.git("rev-parse", "HEAD"), result.nextBaseRef);
+});
+
+test("reviewed delivery batches corrections on the original graph and reviews the new head", integration, async t => {
+  const f = await fixture(t);
+  const invoke = createInvoker(deliveryTools(), { cwd: f.directory, validate: createValidator() });
+  process.env.REVIEW_FIXTURE_STATUS = "CHANGES_REQUESTED";
+  process.env.EXPECTED_REVIEW_REQUIREMENTS = "*";
+  process.env.REVIEW_FIXTURE_V2_GATE = "1";
+  const log = path.join(f.directory, ".git", "review-requests");
+  process.env.REVIEW_FIXTURE_REQUEST_LOG = log;
+  const outcome = await runReviewedDelivery(f.directory, "F", {
+    checks: {
+      buildCommand: [process.execPath, "-e", 'console.log("build passed")'],
+      testCommand: [process.execPath, "-e", 'console.log("3 tests passed")'],
+      testSuccessPattern: "3 tests passed",
+    },
+    async startSession({ prompt, task }) {
+      if (!task) {
+        const { reference, findings } = JSON.parse(prompt.split("\n").at(-1));
+        assert.equal(findings.length, 1);
+        await f.call("design-reopen", { payload: { reason: "Correct edge case" } });
+        await f.call("add", { payload: [{
+          id: "fix", title: "Correct edge case", objective: "Handle edge case",
+          acceptance_criteria: ["Edge case handled"], requirements_rationale: "Supporting correction",
+          dependencies: ["F"], context: "Verification: regression", origin: { kind: "review", reference },
+        }] });
+        await f.call("design-record", { task_id: "fix", payload: {
+          summary: "Correct edge case", verification: "Focused regression",
+          approval: "Within existing feature direction", disposition: "leaf",
+        } });
+        await f.call("design-finish");
+        process.env.REVIEW_FIXTURE_STATUS = "APPROVED";
+        return;
+      }
+      const args = { ...f.args, task, baseRef: f.git("rev-parse", "HEAD") };
+      if (task.taskId === "fix") {
+        assert.equal((await inspectDelivery(f.directory, "F")).assessment.status, "outdated");
+        await f.call("start", { task_id: "fix" });
+        delete args.requirements;
+        args.input = JSON.stringify({ operations: [{ type: "edit_file", path: "source.txt",
+          edits: [{ oldText: "after", newText: "corrected" }] }] });
+      }
+      const result = await invoke("execute_and_review", args);
+      assert.equal(result.details?.stage, "COMMITTED", result.content[0].text);
+    },
+  });
+  assert.equal(outcome.kind, "complete", JSON.stringify(outcome));
+  assert.deepEqual(outcome.completed, ["F", "fix"]);
+  assert.equal(outcome.assessment.status, "approved");
+  const requests = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].base_ref, f.base);
+  assert.equal(requests[1].head_ref, f.git("rev-parse", "HEAD"));
+  assert.ok(requests[1].obligations.some(o => o.id.startsWith("finding-")));
 });

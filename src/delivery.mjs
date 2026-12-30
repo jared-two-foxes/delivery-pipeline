@@ -1,3 +1,4 @@
+import { reviewStatus } from './lib/delivery/review-status.mjs';
 import { executionContext } from './lib/delivery/context.mjs';
 import { measureRun, timed } from './lib/delivery/metrics.mjs';
 import { latestIssueAttempt } from './lib/verification/issue-handoff.mjs';
@@ -50,6 +51,13 @@ export async function inspectDelivery(cwd, featureId, { signal, question, includ
   }
   signal?.throwIfAborted();
   const snapshot = { schema: 'delivery.progress/v1', featureId, state, action };
+  const reference = feature?.reviews?.at(-1);
+  if (reference) {
+    const record = await readFeatureEvidence(repository, reference, { featureId });
+    const status = git(repository, ['rev-parse', 'HEAD']) === feature.head
+      ? reviewStatus(feature, record) : 'outdated';
+    snapshot.assessment = { reference, status };
+  }
   if (!includeSession || ['blocked', 'request-input', 'await-approval', 'accepted', 'verify-result'].includes(action.kind)) return snapshot;
   // Reuse Scaffold's selection response. Only active issues need a separate scoped read.
   const context = await timed('stages', 'context', async () => {
@@ -178,13 +186,13 @@ function verifier(cwd, ticket, policy) {
 }
 
 // Only explicit host handlers can perform work. Verification stays engine-owned.
-export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question, retryFrom, scope, policy, includeSession = false, onMetrics } = {}) {
+export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, question, retryFrom, scope, policy, includeSession = false, onAction, onMetrics } = {}) {
   if (policy !== undefined) {
     policy = deliveryPolicy(policy);
     handlers = enforcePolicy(policy, handlers);
   }
   return dispatchDelivery({
-    handlers, max, signal, retryFrom, onMetrics,
+    handlers, max, signal, retryFrom, onAction, onMetrics,
     inspect: async () => {
       const snapshot = await inspectDelivery(cwd, featureId, { signal, question, includeSession });
       if (policy) {
@@ -205,7 +213,7 @@ export function runDelivery(cwd, featureId, { handlers = {}, max = 1, signal, qu
 
 // Shared adapter for Pi commands and worker subprocesses. A worker starts
 // with a prepared feature and must never initialize a replacement graph.
-export function runDeliverySessions(cwd, featureId, { startSession, scope, max = 20, signal, question, retryFrom, checks, branchPolicy, policy, onMetrics }) {
+export function runDeliverySessions(cwd, featureId, { startSession, scope, max = 20, signal, question, retryFrom, checks, branchPolicy, policy, onAction, onMetrics }) {
   requireValue(typeof startSession === 'function' && featureId, 'A feature ID and session host are required');
   if (policy !== undefined) {
     requireValue(!checks && !branchPolicy, 'Use a single delivery policy');
@@ -230,5 +238,5 @@ export function runDeliverySessions(cwd, featureId, { startSession, scope, max =
     }, { directory: cwd, abort: signal });
     requireValue(outcome.ok, outcome.message ?? 'Checkpoint recovery failed');
   };
-  return runDelivery(cwd, featureId, { handlers, scope, policy, max, signal, question, retryFrom, includeSession: true, onMetrics });
+  return runDelivery(cwd, featureId, { handlers, scope, policy, max, signal, question, retryFrom, includeSession: true, onAction, onMetrics });
 }

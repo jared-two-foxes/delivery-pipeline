@@ -23,7 +23,7 @@ actual crate and test names for the project):
 ```
 
 On the first attempt, supply `checks` alongside `input`, `requirements`,
-`baseRef`, task/review settings and the required native
+`baseRef`, task settings and the required native
 `checkpoint: {defaultBranch, protectedBranches}` metadata.
 
 Continuations may omit `checks` to inherit the retained verification plan.
@@ -69,7 +69,7 @@ Choose verification during task design and include the commands and their scope
 within the approved feature direction. Use focused tests for task changes and broader regression
 checks for the final `validate_feature` gate. Inspect output to confirm relevant
 tests actually ran; an exit code of zero can also mean the filter selected no tests.
-The existing overall workflow deadline and independent review budgets still apply.
+The overall workflow deadline applies to implementation. Independent review has separate limits.
 
 Task receipts retain the exact caller inputs and translated request. Corrections
 must preserve the normalized ordered names and commands, including test filters;
@@ -79,8 +79,7 @@ after the **last** requested command succeeds, even if that check is not a test.
 All requested check results must appear in order, exactly once, and satisfy
 their configured success rules.  Without a successCondition, command exit code
 zero is required.  WHen a successCondition is supplied, its sucessful evaluation
-is required.  An APPROVED independent review is also required before task evidence can justify a
-checkpoint.  `validate_feature` keeps its existing full-project verification interface.
+is required.  Task checkpoints record checks-only evidence. Independent review is a separate feature operation.  `validate_feature` keeps its existing full-project verification interface.
 
 After updating, copy the entire extension directory (including `verification.mjs`)
 and restart Pi. Upgrade the installed Conductor binary for the v2 command API.

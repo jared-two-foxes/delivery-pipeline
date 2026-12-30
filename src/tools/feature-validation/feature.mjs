@@ -117,7 +117,7 @@ export async function featurePreconditions(repository, args, options = {}, memo)
     const resolved = new Set(reviewEvidence(receipt, runner, receipt.reviewSnapshot).checks
       .flatMap(check => check.resolvesCheckObligations));
     for (const obligation of task.delivery.context.obligations)
-      if (resolved.has(obligation.id) && review.obligation_assessments?.some(a =>
+      if (resolved.has(obligation.id) && review?.obligation_assessments?.some(a =>
         a.obligation_id === obligation.id && a.disposition === 'verified'))
         obligation.status = 'independently_verified';
   }
@@ -153,7 +153,7 @@ async function requirementTraceability(repository, featureId, options) {
         ', verification ' + (e.verification ?? 'missing') + (roles.length ? '; ' + roles.join(', ') : '') + ')';
     })].join('; ') +
     '. Stale evidence follows a design, mapping or history change. If a corrective issue changed a requirement\'s ' +
-    'contributors or verifiers, rebind_requirement_evidence re-records evidence whose own review verified it; after a ' +
+    'contributors or verifiers, rebind_requirement_evidence preserves the original checks or review basis; after a ' +
     'rebase, rewrite_feature_history carries it onto the rewritten trees; otherwise re-run the affected issue. ' +
     'Validation itself never re-binds, waives or marks anything satisfied');
   return view.requirements.map(r => ({
@@ -182,7 +182,7 @@ function handoff(record, reference) {
   return { ...record.result, attempt_id: record.attemptId, binding: record.binding, reference,
     checks: record.checks, review: record.review ?? null, message: record.result.message ?? '' };
 }
-function assembledRequirements(pre, args) {
+export function assembledRequirements(pre, args) {
   const feature = { ...pre.feature, tasks: pre.reviewTasks };
   return featureRequirements(feature, pre.design) + foreignHistoryRequirements(pre.feature) + (
     '\n\nPersisted feature obligations: ' + JSON.stringify(pre.obligations) +
@@ -273,14 +273,7 @@ export async function validateFeature(args, context = {}, options = {}) {
       reviewMs = reviewClock.elapsed();
       record.review = { ...review, requirementsDigest: digest(reviewScope(requirements, record.checks)) };
       await unchanged();
-      // Answers to the feature's other obligations are theirs alone, never a requirement's alternative spelling.
-      const unassessed = unverifiedRequirements(requirementIds(pre), review,
-        obligationsToAssess(reviewTasks, pre.obligations).map((o) => o.id));
-      record.result = result(review.status === 'APPROVED' && featureObligationsVerified(reviewTasks, review) &&
-        obligationsVerified({ deliveryContext: { obligations: pre.obligations } }, review) && !unassessed.length
-        ? 'PASSED' : review.status === 'CHANGES_REQUESTED' ? 'NEEDS_DESIGN' : 'BLOCKED',
-        { message: review.status === 'APPROVED' && unassessed.length ? describeUnverifiedRequirements(unassessed)
-          : review.reason ?? review.message ?? 'Independent review indeterminate' });
+      record.result = assessFeatureReview(pre, review);
     }
     monitor.mark('retention');
     await unchanged({ fresh: true });
@@ -481,4 +474,16 @@ export async function inspectFeatureValidation(args, context = {}, options = {})
     }
     return { ok: true, results };
   } catch (error) { return { ok: false, message: error.message }; }
+}
+
+export function assessFeatureReview(pre, review) {
+  const { reviewTasks } = pre;
+  // Answers to the feature's other obligations are theirs alone, never a requirement's alternative spelling.
+  const unassessed = unverifiedRequirements(requirementIds(pre), review,
+    obligationsToAssess(reviewTasks, pre.obligations).map((o) => o.id));
+  return result(review.status === 'APPROVED' && featureObligationsVerified(reviewTasks, review) &&
+    obligationsVerified({ deliveryContext: { obligations: pre.obligations } }, review) && !unassessed.length
+    ? 'PASSED' : review.status === 'CHANGES_REQUESTED' ? 'NEEDS_DESIGN' : 'BLOCKED',
+    { message: review.status === 'APPROVED' && unassessed.length ? describeUnverifiedRequirements(unassessed)
+      : review.reason ?? review.message ?? 'Independent review indeterminate' });
 }

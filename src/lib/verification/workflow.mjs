@@ -156,18 +156,24 @@ export function authenticateWorkflow(workflow, request, args, repository) {
     equal(workflow.inputs.execution, executorInput(args.input)) &&
       workflow.inputs.requirements === reviewRequirements(args) &&
       // A retained v1 attempt re-derives its v1 request; anything else must be this attempt's v2 request.
-      equal(workflow.inputs.review, taskReviewRequest(repository, args, directory,
+      equal(workflow.inputs.review, args.checksOnly ? null : taskReviewRequest(repository, args, directory,
         workflow.inputs.review?.schema === "review.request/v1" ? "review.request/v1" : REVIEW_REQUEST_V2)),
     "Retained tool input mismatch",
   );
   const first = request.commands[0],
     last = request.commands.at(-1);
   const guardPath = first.args[0];
-  requireValue(guardPath === guard && last.args[0] === guard,
+  requireValue(guardPath === guard && (args.checksOnly || last.args[0] === guard),
     "Retained Executor/Review invocation mismatch");
   const executorProgram = JSON.parse(first.args[1]).program;
-  const reviewProgram = JSON.parse(last.args[1]).program;
+
   const execution = executorStep(path.join(directory, "executor.json"), workflow.inputs.execution, executorProgram);
+  if (args.checksOnly) {
+    requireValue(equal(first, guarded("executor", execution.program, execution.args, execution.files)),
+      "Retained Executor invocation mismatch");
+    return request.commands.slice(1);
+  }
+  const reviewProgram = JSON.parse(last.args[1]).program;
   const review = deliveryReviewStep(directory, args, workflow.inputs, reviewProgram);
   const reviewInvocation = guardedReview(review, args);
   requireValue(
@@ -272,9 +278,10 @@ export function normalizeWorkflow(
       validateExecutorResult(execution, results[0].exit_code, expectedOperations);
     }
   }
-  const checks = results.slice(1, request.commands.length - 1);
+  const hasReview = equal(request.commands.at(-1).success_condition, reviewCondition);
+  const checks = results.slice(1, request.commands.length - Number(hasReview));
   if (results.length > 1) phase = "verification";
-  if (results.length === request.commands.length) {
+  if (hasReview && results.length === request.commands.length) {
     phase = "review";
     const last = results.at(-1);
     // Validation/setup errors from Review are BLOCKED, not correction requests.
@@ -295,7 +302,8 @@ export function normalizeWorkflow(
     }
   }
   if (runner.status !== "BLOCKED") {
-    if (phase === "review")
+    if (!hasReview && phase === "verification" && runner.status === "PASSED") status = "PASSED";
+    else if (phase === "review")
       status =
         review?.status === "APPROVED" && runner.status === "PASSED"
           ? "PASSED"
